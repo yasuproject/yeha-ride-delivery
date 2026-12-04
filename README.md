@@ -1,0 +1,128 @@
+# Yeha Ride & Delivery — Laravel API + Vue Client
+
+White-label ride-hailing and delivery management platform for Mekelle, Tigray.
+This repository contains a **Laravel 12 REST API** (project root) and the original
+**Vue 3 + TypeScript + Vite** operations dashboard (`frontend/`), now wired to the
+Laravel API.
+
+## Project structure
+
+```
+.
+├── app/                      # Laravel application
+│   ├── Http/Controllers/Api/V1   # API controllers
+│   ├── Models                    # Eloquent models (string IDs)
+│   ├── Services/FareCalculator   # Distance / fare / commission rules
+│   └── Support/ApiSerializer     # snake_case -> camelCase API contract
+├── database/
+│   ├── migrations/           # Full multi-tenant schema
+│   └── seeders/              # Demo data ported from the frontend mock DB
+├── routes/api.php            # /api/v1 routes
+├── frontend/                 # Vue 3 SPA (talks to the Laravel API)
+└── README.md
+```
+
+## Stack
+
+- **Backend:** Laravel 12, PHP 8.2+, Laravel Sanctum (token auth), SQLite by default
+- **Frontend:** Vue 3, TypeScript, Vite, Pinia, Vue Router, Tailwind CSS
+
+## Quick start
+
+### 1. Backend (Laravel API)
+
+```bash
+composer install
+cp .env.example .env          # if .env is missing
+php artisan key:generate
+php artisan migrate:fresh --seed
+php artisan serve --port=8000 # http://localhost:8000
+```
+
+The API is served at `http://localhost:8000/api/v1`.
+
+### 2. Frontend (Vue SPA)
+
+```bash
+cd frontend
+npm install
+npm run dev                   # http://localhost:3000
+```
+
+`frontend/.env` is already configured for Laravel mode:
+
+```
+VITE_API_BASE_URL="http://localhost:8000/api/v1"
+VITE_API_MODE="laravel"
+```
+
+## Demo accounts
+
+Every seeded user shares the password **`password`**. You can also use the demo
+role buttons on the login screen (backed by `POST /api/v1/auth/demo-role`).
+
+| Role              | Email                    |
+| ----------------- | ------------------------ |
+| Super Admin       | super@yeharide.et        |
+| Company Admin     | admin@yeharide.et        |
+| Dispatcher        | dispatch@yeharide.et     |
+| Call Center       | callcenter@yeharide.et   |
+| Finance Manager   | finance@yeharide.et      |
+| Customer Support  | support@yeharide.et      |
+| Auditor           | auditor@yeharide.et      |
+
+## API overview
+
+All protected routes require `Authorization: Bearer <token>`.
+Tenant-scoped requests send `X-Tenant-ID: <companyId>` (super admins only; other
+users are always scoped to their own company).
+
+| Method | Endpoint                              | Purpose                        |
+| ------ | ------------------------------------- | ------------------------------ |
+| POST   | `/api/v1/auth/login`                  | Email/phone + password login   |
+| POST   | `/api/v1/auth/demo-role`              | Demo role login                |
+| GET    | `/api/v1/auth/me`                     | Current user                   |
+| POST   | `/api/v1/auth/logout`                 | Revoke token                   |
+| GET    | `/api/v1/companies`                   | List tenants                   |
+| POST   | `/api/v1/companies`                   | Create tenant                  |
+| PATCH  | `/api/v1/companies/{id}`              | Update branding/fare/modules   |
+| PATCH  | `/api/v1/companies/{id}/status`       | Activate / suspend tenant      |
+| GET    | `/api/v1/drivers`                     | List drivers (`?scope=platform`) |
+| POST   | `/api/v1/drivers`                     | Create driver                  |
+| PATCH  | `/api/v1/drivers/{id}/verification`   | Approve / suspend driver       |
+| PATCH  | `/api/v1/drivers/{id}/availability`   | Online / busy / offline        |
+| GET    | `/api/v1/passengers`                  | List passengers                |
+| POST   | `/api/v1/passengers`                  | Create passenger               |
+| PATCH  | `/api/v1/passengers/{id}`             | Update passenger               |
+| GET    | `/api/v1/rides`                       | List rides                     |
+| POST   | `/api/v1/dispatch/bookings`           | Create dispatch booking        |
+| POST   | `/api/v1/dispatch/{ride}/assign`      | Assign driver                  |
+| PATCH  | `/api/v1/rides/{ride}/status`         | Advance ride status            |
+| GET    | `/api/v1/deliveries`                  | List deliveries                |
+| POST   | `/api/v1/deliveries`                  | Create delivery                |
+| PATCH  | `/api/v1/deliveries/{id}`             | Update delivery / courier      |
+| GET    | `/api/v1/finance/transactions`        | Ledger                         |
+| GET    | `/api/v1/wallet/payouts`              | Payout requests                |
+| POST   | `/api/v1/wallet/payouts/{id}`         | Approve / reject payout        |
+| POST   | `/api/v1/wallet/entries`              | Manual wallet entry            |
+| GET    | `/api/v1/support`                     | Support tickets                |
+| POST   | `/api/v1/support/{id}/notes`          | Add ticket note                |
+| PATCH  | `/api/v1/support/{id}`                | Update ticket status           |
+| GET    | `/api/v1/notifications`               | Campaigns                      |
+| POST   | `/api/v1/notifications`               | Send broadcast                 |
+| GET    | `/api/v1/roles`                       | Roles & permissions            |
+| PATCH  | `/api/v1/roles/{key}/permissions`     | Toggle permission              |
+| GET    | `/api/v1/audit-logs`                  | Audit trail                    |
+
+## Notes on the conversion
+
+- The Vue client already supported `VITE_API_MODE=laravel`; the Laravel API
+  implements the exact endpoint + payload contract it expects.
+- Responses are emitted in **camelCase** (via `App\Support\ApiSerializer`) to
+  match the existing TypeScript types without touching every component.
+- Multi-tenancy is enforced with `X-Tenant-ID` / the authenticated user's
+  `company_id`; super admins can operate across tenants.
+- Seed data is reproduced from the original `mockDatabase.ts` so dashboards and
+  tables look identical to the demo.
+- SQLite is the default database; switch `DB_CONNECTION` in `.env` to MySQL or
+  PostgreSQL for production.

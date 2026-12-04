@@ -1,0 +1,71 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\ApiModel;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Ride extends Model
+{
+    use ApiModel, HasFactory;
+
+    protected $table = 'rides';
+
+    protected $fillable = [
+        'id',
+        'reference',
+        'company_id',
+        'passenger_id',
+        'passenger_name',
+        'passenger_phone',
+        'driver_id',
+        'driver_name',
+        'driver_phone',
+        'driver_plate',
+        'pickup',
+        'destination',
+        'distance_km',
+        'duration_min',
+        'fare_amount',
+        'commission_amount',
+        'driver_earnings',
+        'currency',
+        'payment_method',
+        'payment_status',
+        'status',
+        'source',
+        'scheduled_for',
+        'timeline',
+    ];
+
+    protected $casts = [
+        'pickup' => 'array',
+        'destination' => 'array',
+        'timeline' => 'array',
+        'distance_km' => 'float',
+        'duration_min' => 'integer',
+        'fare_amount' => 'float',
+        'commission_amount' => 'float',
+        'driver_earnings' => 'float',
+        'scheduled_for' => 'datetime',
+    ];
+
+    protected $hidden = ['updated_at'];
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class, 'company_id');
+    }
+
+    public function passenger(): BelongsTo
+    {
+        return $this->belongsTo(Passenger::class, 'passenger_id');
+    }
+
+    public function driver(): BelongsTo
+    {
+        return $this->belongsTo(Driver::class, 'driver_id');
+    }
+}

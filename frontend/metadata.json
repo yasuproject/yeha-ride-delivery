@@ -1,0 +1,6 @@
+{
+  "name": "Yeha Ride & Delivery",
+  "description": "White-label ride-hailing and delivery management platform based in Mekelle, Tigray for fleet operations, multi-tenant dispatch, finance, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
