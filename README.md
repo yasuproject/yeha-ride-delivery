@@ -45,7 +45,7 @@ The API is served at `http://localhost:8000/api/v1`.
 
 ```bash
 cd frontend
-cp .env.example .env.development
+cp .env.example .env
 npm install
 npm run dev                   # http://localhost:3000 (proxies /api to Laravel)
 ```
@@ -154,7 +154,7 @@ php artisan view:cache
 # Frontend
 cd frontend
 npm ci
-npm run build          # reads .env.production -> VITE_API_BASE_URL=/api/v1
+npm run build          # reads .env -> VITE_API_BASE_URL=/api/v1
 ```
 
 Serve `frontend/dist` from the web server at `/` and proxy `/api` and
