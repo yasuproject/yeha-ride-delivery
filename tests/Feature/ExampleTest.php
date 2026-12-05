@@ -10,10 +10,28 @@ class ExampleTest extends TestCase
     /**
      * A basic test example.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_root_redirect_uses_the_configured_frontend_url(): void
     {
+        config([
+            'app.url' => 'https://api.example.test',
+            'app.frontend_url' => 'https://app.example.test',
+        ]);
+
         $response = $this->get('/');
 
-        $response->assertStatus(200);
+        $response->assertRedirect('https://app.example.test');
+    }
+
+    public function test_same_origin_root_does_not_redirect_loop(): void
+    {
+        config([
+            'app.url' => 'https://ride.sebrisat.com',
+            'app.frontend_url' => 'https://ride.sebrisat.com',
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertOk();
+        $response->assertJsonPath('status', 'ok');
     }
 }

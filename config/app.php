@@ -56,6 +56,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Frontend & API URLs
+    |--------------------------------------------------------------------------
+    |
+    | These values keep browser redirects, CORS and the SPA client aligned with
+    | the environment. Set them in .env; production points at the live domain.
+    |
+    */
+
+    'frontend_url' => env('FRONTEND_URL', env('APP_URL', 'http://localhost')),
+
+    'api_url' => env('API_URL', rtrim(env('APP_URL', 'http://localhost'), '/').'/api/v1'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Timezone
     |--------------------------------------------------------------------------
     |

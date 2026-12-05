@@ -3,7 +3,34 @@
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession;
-use Laravel\Sanctum\Sanctum;
+
+$statefulDomains = env('SANCTUM_STATEFUL_DOMAINS');
+
+if (! is_string($statefulDomains) || trim($statefulDomains) === '') {
+    $urls = array_filter([
+        env('APP_URL'),
+        env('FRONTEND_URL'),
+    ]);
+
+    $domains = [];
+
+    foreach ($urls as $url) {
+        $host = parse_url((string) $url, PHP_URL_HOST);
+        $port = parse_url((string) $url, PHP_URL_PORT);
+
+        if ($host === null || $host === false) {
+            continue;
+        }
+
+        $domains[] = $host;
+
+        if ($port !== null && $port !== false) {
+            $domains[] = $host.':'.$port;
+        }
+    }
+
+    $statefulDomains = implode(',', array_unique($domains));
+}
 
 return [
 
@@ -18,11 +45,9 @@ return [
     |
     */
 
-    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
-        Sanctum::currentApplicationUrlWithPort(),
-        // Sanctum::currentRequestHost(),
+    'stateful' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) $statefulDomains)
     ))),
 
     /*

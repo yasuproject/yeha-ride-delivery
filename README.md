@@ -45,16 +45,15 @@ The API is served at `http://localhost:8000/api/v1`.
 
 ```bash
 cd frontend
+cp .env.example .env.development
 npm install
-npm run dev                   # http://localhost:3000
+npm run dev                   # http://localhost:3000 (proxies /api to Laravel)
 ```
 
-`frontend/.env` is already configured for Laravel mode:
-
-```
-VITE_API_BASE_URL="http://localhost:8000/api/v1"
-VITE_API_MODE="laravel"
-```
+API calls use the relative `VITE_API_BASE_URL="/api/v1"`. In development Vite
+proxies `/api` and `/sanctum` to `VITE_DEV_API_TARGET`; in production the SPA
+calls `https://ride.sebrisat.com/api/v1` on the same origin, so no localhost URL
+is ever embedded in the bundle.
 
 ## Demo accounts
 
@@ -126,3 +125,41 @@ users are always scoped to their own company).
   tables look identical to the demo.
 - SQLite is the default database; switch `DB_CONNECTION` in `.env` to MySQL or
   PostgreSQL for production.
+
+## Production deployment (https://ride.sebrisat.com)
+
+All URLs are read from `.env` through `config('app.*')`. Never edit a source
+file to change a domain.
+
+```dotenv
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://ride.sebrisat.com
+FRONTEND_URL=https://ride.sebrisat.com
+API_URL=https://ride.sebrisat.com/api/v1
+CORS_ALLOWED_ORIGINS=https://ride.sebrisat.com
+SANCTUM_STATEFUL_DOMAINS=ride.sebrisat.com
+```
+
+Deploy commands:
+
+```bash
+# Backend
+composer install --no-dev --optimize-autoloader
+php artisan config:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+
+# Frontend
+cd frontend
+npm ci
+npm run build          # reads .env.production -> VITE_API_BASE_URL=/api/v1
+```
+
+Serve `frontend/dist` from the web server at `/` and proxy `/api` and
+`/sanctum` to Laravel. Verify the bundle contains no loopback URLs:
+
+```bash
+grep -RInE "localhost|127\.0\.0\.1" frontend/dist || echo "clean"
+```
