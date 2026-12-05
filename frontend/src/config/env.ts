@@ -3,10 +3,13 @@ import type { LanguageCode } from '@/types';
 /**
  * Public runtime configuration.
  *
- * Vite only exposes variables prefixed with VITE_. The API base defaults to
- * the same-origin path so production bundles never contain a loopback URL.
+ * No frontend .env file is needed: the API base defaults to the same-origin
+ * path ("/api/v1") and the API mode defaults to "laravel", so a single domain
+ * serves both the SPA and the API. Optional services can still be configured
+ * at build time with real VITE_* environment variables (no file required).
+ *
  * During local development Vite proxies /api and /sanctum to Laravel
- * (see VITE_DEV_API_TARGET in vite.config.ts).
+ * (see the proxy target in vite.config.ts).
  */
 export const appEnv = {
   apiBaseUrl: (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, ''),

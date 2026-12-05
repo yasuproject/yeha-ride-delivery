@@ -9,7 +9,9 @@ export default defineConfig(({ mode }) => {
   // Vite proxies it to the Laravel server from VITE_DEV_API_TARGET, keeping
   // loopback addresses out of client source and production bundles.
   const env = loadEnv(mode, process.cwd(), 'VITE_');
-  const apiTarget = env.VITE_DEV_API_TARGET?.trim();
+  // No frontend .env is required. The dev proxy falls back to the local
+  // Laravel server; the production bundle never uses this value.
+  const apiTarget = env.VITE_DEV_API_TARGET?.trim() || 'http://127.0.0.1:8000';
 
   // Build straight into Laravel's public directory so a single web root
   // serves both the SPA and the API. `emptyOutDir` stays false because that

@@ -45,15 +45,19 @@ The API is served at `http://localhost:8000/api/v1`.
 
 ```bash
 cd frontend
-cp .env.example .env
 npm install
 npm run dev                   # http://localhost:3000 (proxies /api to Laravel)
 ```
 
-API calls use the relative `VITE_API_BASE_URL="/api/v1"`. In development Vite
-proxies `/api` and `/sanctum` to `VITE_DEV_API_TARGET`; in production the SPA
-calls `https://ride.sebrisat.com/api/v1` on the same origin, so no localhost URL
-is ever embedded in the bundle.
+No frontend `.env` file is needed. The API base defaults to the relative
+`/api/v1` and the mode defaults to `laravel`, so a single domain serves both
+the SPA and the API. In development Vite proxies `/api` and `/sanctum` to
+`http://127.0.0.1:8000` (override with `VITE_DEV_API_TARGET` if needed); in
+production the SPA calls `https://ride.sebrisat.com/api/v1` on the same origin,
+so no localhost URL is ever embedded in the bundle.
+
+Optional service keys can be supplied as real `VITE_*` environment variables at
+build time (no file required), e.g. `VITE_GOOGLE_MAPS_API_KEY`.
 
 ## Demo accounts
 
