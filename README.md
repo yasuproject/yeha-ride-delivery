@@ -1,7 +1,7 @@
 # Yeha Ride & Delivery — Laravel API + Vue Client
 
 White-label ride-hailing and delivery management platform for Mekelle, Tigray.
-This repository contains a **Laravel 12 REST API** (project root) and the original
+This repository contains a **Laravel 13 REST API** (project root) and the original
 **Vue 3 + TypeScript + Vite** operations dashboard (`frontend/`), now wired to the
 Laravel API.
 
@@ -24,7 +24,7 @@ Laravel API.
 
 ## Stack
 
-- **Backend:** Laravel 12, PHP 8.2+, Laravel Sanctum (token auth), SQLite by default
+- **Backend:** Laravel 13, PHP 8.3+, Laravel Sanctum (token auth), SQLite by default
 - **Frontend:** Vue 3, TypeScript, Vite, Pinia, Vue Router, Tailwind CSS
 
 ## Quick start
