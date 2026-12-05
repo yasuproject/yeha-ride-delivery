@@ -156,13 +156,17 @@ php artisan route:cache
 php artisan view:cache
 
 # Frontend (builds into ../public)
+# The built SPA is committed, so a plain `git pull` deploy already serves it.
+# Rebuild only when frontend source changes:
 cd frontend
 npm ci
-npm run build          # reads .env -> VITE_API_BASE_URL=/api/v1
+npm run build          # no .env needed -> VITE_API_BASE_URL=/api/v1
 ```
 
-`npm run build` writes the SPA to Laravel's `public/` directory, so a single
-web root serves both the SPA (`/`) and the API (`/api/v1`). Point the web
+The built SPA (`public/index.html`, `public/assets`, `public/src`) is committed
+so production can be updated with `git pull` alone. Run the frontend build step
+only when you change Vue source, then commit the refreshed `public/` output.
+A single web root serves both the SPA (`/`) and the API (`/api/v1`). Point the web
 server document root at `public/`; no separate frontend server or proxy is
 needed. `routes/web.php` serves `public/index.html` for the root and for
 client-side routes (Vue Router history mode), while `/api` and `/sanctum`
