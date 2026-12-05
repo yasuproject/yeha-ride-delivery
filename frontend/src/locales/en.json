@@ -76,7 +76,7 @@
     "resetSent": "If an account exists, reset instructions have been queued.",
     "invalidCredentials": "Invalid email/phone or password. Please verify and try again.",
     "accountLocked": "This account has been locked by your administrator.",
-    "quickDemoRoles": "Development Role Switcher (Mock Mode)",
+    "quickDemoRoles": "Quick demo logins",
     "sessionExpired": "Your session expired. Please sign in again.",
     "unauthorizedTitle": "Access Restricted",
     "unauthorizedDesc": "Your current role does not hold permission to open this module."
