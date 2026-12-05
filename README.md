@@ -19,6 +19,7 @@ Laravel API.
 │   └── seeders/              # Demo data ported from the frontend mock DB
 ├── routes/api.php            # /api/v1 routes
 ├── frontend/                 # Vue 3 SPA (talks to the Laravel API)
+├── public/                   # web root: index.php + built SPA (index.html, assets/)
 └── README.md
 ```
 
@@ -177,3 +178,172 @@ Verify the bundle contains no loopback URLs:
 ```bash
 grep -RInE "localhost|127\.0\.0\.1" public/assets public/index.html || echo "clean"
 ```
+
+## cPanel installation
+
+### 1. Server requirements
+
+- **PHP 8.3+** — cPanel → **MultiPHP Manager** (set the domain to PHP 8.3 or newer).
+- **MySQL / MariaDB** — cPanel → **MySQL Databases**.
+- **Composer** — cPanel → **Composer**, or available in Terminal.
+- **Node.js 20+** — only needed if you rebuild the frontend. The built SPA is
+  already committed, so a basic deploy needs no Node.
+
+### 2. Upload or clone the project
+
+Keep the app **outside** `public_html`:
+
+```
+/home/USERNAME/yeha-ride/api
+```
+
+Clone via cPanel **Terminal** (or SSH):
+
+```bash
+cd ~
+git clone https://github.com/yasuproject/yeha-ride-delivery.git yeha-ride
+cd yeha-ride
+```
+
+Or upload the `api/` folder with **File Manager** and extract it.
+
+### 3. Point the domain at `public/`
+
+cPanel → **Domains** → `ride.sebrisat.com` → **Manage** → **Document Root**:
+
+```
+/home/USERNAME/yeha-ride/api/public
+```
+
+Do **not** use the project root as the document root — Laravel's `index.php`
+is inside `public/`. If your host won't let you change the document root,
+create a subdomain (e.g. `app.sebrisat.com`) with root
+`yeha-ride/api/public`, or ask support to set it.
+
+### 4. Create `.env`
+
+```bash
+cd ~/yeha-ride/api
+cp .env.example .env
+```
+
+Edit it in **File Manager** or with `nano .env`:
+
+```dotenv
+APP_NAME="Yeha Ride"
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://ride.sebrisat.com
+FRONTEND_URL=https://ride.sebrisat.com
+API_URL=https://ride.sebrisat.com/api/v1
+CORS_ALLOWED_ORIGINS=https://ride.sebrisat.com
+SANCTUM_STATEFUL_DOMAINS=ride.sebrisat.com
+
+DB_CONNECTION=mysql
+DB_HOST=localhost
+DB_PORT=3306
+DB_DATABASE=cpaneluser_yeha
+DB_USERNAME=cpaneluser_yeha
+DB_PASSWORD=your_db_password
+
+SESSION_DRIVER=database
+SESSION_DOMAIN=.sebrisat.com
+SESSION_SECURE_COOKIE=true
+```
+
+Generate the app key:
+
+```bash
+php artisan key:generate
+```
+
+### 5. Install PHP dependencies
+
+```bash
+cd ~/yeha-ride/api
+composer install --no-dev --optimize-autoloader
+```
+
+If Composer isn't in Terminal, use cPanel → **Composer** → *Install
+dependencies*, or upload the local `vendor/` folder.
+
+### 6. Create the database and migrate
+
+In cPanel → **MySQL Databases**, create a database and user, then grant **All
+Privileges**. Use those credentials in `.env`, then:
+
+```bash
+php artisan migrate --force
+# optional demo data
+php artisan db:seed --force
+```
+
+### 7. Storage link and permissions
+
+```bash
+php artisan storage:link
+chmod -R u+rwX storage bootstrap/cache
+```
+
+### 8. Build the frontend (only if source changed)
+
+The SPA (`public/index.html`, `public/assets`, `public/src`) is committed, so
+you can skip this on a normal deploy. To rebuild on cPanel:
+
+```bash
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+source ~/.bashrc
+nvm install --lts
+
+cd ~/yeha-ride/api/frontend
+npm ci
+npm run build     # writes ../public
+```
+
+If nvm is blocked, use cPanel → **Setup Node.js App** → *Create Application*
+(Node 22, application root `yeha-ride/api/frontend`), then run the activation
+command cPanel gives you before `npm ci && npm run build`.
+
+### 9. Cache configuration
+
+```bash
+cd ~/yeha-ride/api
+php artisan config:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+```
+
+Re-run this after every `.env` change.
+
+### 10. Enable SSL
+
+cPanel → **SSL/TLS Status** → **Run AutoSSL** (or install a Let's Encrypt
+certificate). Keep `SESSION_SECURE_COOKIE=true`.
+
+### 11. Verify
+
+```bash
+curl -I https://ride.sebrisat.com/                  # 200 text/html (SPA)
+curl -I https://ride.sebrisat.com/dashboard         # 200 text/html (SPA fallback)
+curl -I https://ride.sebrisat.com/api/v1/auth/login  # JSON 405/422, not HTML
+```
+
+### 12. Update a deployment
+
+```bash
+cd ~/yeha-ride/api
+git pull origin main
+php artisan config:clear && php artisan config:cache
+```
+
+### Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| 500 error | Check `storage/logs/laravel.log`; run `chmod -R u+rwX storage bootstrap/cache`. |
+| `/` returns JSON instead of the app | `public/index.html` is missing — `git pull` or rebuild the SPA. |
+| API returns 404 | Document root is not `public/`, or `public/.htaccess` was not uploaded. |
+| `npm: command not found` | Install Node via nvm or cPanel → *Setup Node.js App*. |
+| Login/cookie issues over HTTPS | Set `SESSION_SECURE_COOKIE=true` and `SESSION_DOMAIN=.sebrisat.com`. |
+| CSS/JS 404 after deploy | `public/assets` wasn't updated — pull or rebuild and commit `public/`. |
