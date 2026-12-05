@@ -32,6 +32,19 @@ class ExampleTest extends TestCase
         $response = $this->get('/');
 
         $response->assertOk();
-        $response->assertJsonPath('status', 'ok');
+    }
+
+    public function test_spa_fallback_serves_the_built_app(): void
+    {
+        if (! is_file(public_path('index.html'))) {
+            $this->markTestSkipped('SPA build not present in public/.');
+        }
+
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_unknown_api_route_is_not_served_the_spa(): void
+    {
+        $this->getJson('/api/v1/does-not-exist')->assertNotFound();
     }
 }

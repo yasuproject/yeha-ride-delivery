@@ -11,11 +11,26 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const apiTarget = env.VITE_DEV_API_TARGET?.trim();
 
+  // Build straight into Laravel's public directory so a single web root
+  // serves both the SPA and the API. `emptyOutDir` stays false because that
+  // directory also holds index.php, .htaccess, etc.
+  const outDir = path.resolve(import.meta.dirname, '../public');
+
   return {
     plugins: [
       vue(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
+      // Remove only the previous SPA build output (never the Laravel files).
+      {
+        name: 'clean-spa-output',
+        apply: 'build',
+        buildStart(): void {
+          for (const target of ['assets', 'src', 'index.html']) {
+            fs.rmSync(path.join(outDir, target), { recursive: true, force: true });
+          }
+        },
+      },
+      // Copies src/assets into the build output so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
       {
@@ -25,11 +40,10 @@ export default defineConfig(({ mode }) => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          const outAssets = path.resolve(outDir, 'src/assets');
+          if (fs.existsSync(outDir) && fs.existsSync(srcAssets)) {
+            fs.cpSync(srcAssets, outAssets, { recursive: true, force: true });
           }
         },
       },
@@ -38,6 +52,10 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@': path.resolve(import.meta.dirname, 'src'),
       },
+    },
+    build: {
+      outDir,
+      emptyOutDir: false,
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

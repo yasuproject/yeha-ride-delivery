@@ -151,15 +151,21 @@ php artisan config:cache
 php artisan route:cache
 php artisan view:cache
 
-# Frontend
+# Frontend (builds into ../public)
 cd frontend
 npm ci
 npm run build          # reads .env -> VITE_API_BASE_URL=/api/v1
 ```
 
-Serve `frontend/dist` from the web server at `/` and proxy `/api` and
-`/sanctum` to Laravel. Verify the bundle contains no loopback URLs:
+`npm run build` writes the SPA to Laravel's `public/` directory, so a single
+web root serves both the SPA (`/`) and the API (`/api/v1`). Point the web
+server document root at `public/`; no separate frontend server or proxy is
+needed. `routes/web.php` serves `public/index.html` for the root and for
+client-side routes (Vue Router history mode), while `/api` and `/sanctum`
+requests are never swallowed by the fallback.
+
+Verify the bundle contains no loopback URLs:
 
 ```bash
-grep -RInE "localhost|127\.0\.0\.1" frontend/dist || echo "clean"
+grep -RInE "localhost|127\.0\.0\.1" public/assets public/index.html || echo "clean"
 ```
