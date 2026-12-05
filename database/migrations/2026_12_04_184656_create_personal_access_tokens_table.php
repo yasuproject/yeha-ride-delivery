@@ -13,7 +13,11 @@ return new class extends Migration
     {
         Schema::create('personal_access_tokens', function (Blueprint $table) {
             $table->id();
-            $table->morphs('tokenable');
+            // Application models use string primary keys (e.g. "usr_super"),
+            // so the morph key must be a string, not the default bigint.
+            $table->string('tokenable_type');
+            $table->string('tokenable_id', 64);
+            $table->index(['tokenable_type', 'tokenable_id']);
             $table->text('name');
             $table->string('token', 64)->unique();
             $table->text('abilities')->nullable();
