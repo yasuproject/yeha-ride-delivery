@@ -14,4 +14,7 @@ export const appEnv = {
   googleMapsApiKey: runtime.googleMapsApiKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
   googleMapsMapId: runtime.googleMapsMapId || import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID',
   ablyPublicKey: runtime.ablyPublicKey || import.meta.env.VITE_ABLY_PUBLIC_KEY || '',
+  smsProvider: runtime.smsProvider || 'sms_ethiopia',
+  smsBaseUrl: runtime.smsBaseUrl || 'https://smsethiopia.com',
+  smsConfigured: Boolean(runtime.smsConfigured),
 };

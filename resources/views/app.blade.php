@@ -25,6 +25,9 @@
             googleMapsApiKey: @json(config('frontend.google_maps_api_key', '')),
             googleMapsMapId: @json(config('frontend.google_maps_map_id', 'DEMO_MAP_ID')),
             ablyPublicKey: @json(config('frontend.ably_public_key', '')),
+            smsProvider: @json(config('frontend.sms_provider', 'sms_ethiopia')),
+            smsBaseUrl: @json(config('frontend.sms_base_url', 'https://smsethiopia.com')),
+            smsConfigured: @json((bool) config('frontend.sms_configured', false)),
             locale: @json(app()->getLocale()),
         };
     </script>

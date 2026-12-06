@@ -25,4 +25,9 @@ return [
 
     // Ably Realtime (PUBLIC key only)
     'ably_public_key' => env('VITE_ABLY_PUBLIC_KEY', ''),
+
+    // SMS Gateway (browser-safe status only; never expose API key)
+    'sms_provider' => env('SMS_PROVIDER', 'sms_ethiopia'),
+    'sms_base_url' => env('SMS_ETHIOPIA_BASE_URL', 'https://smsethiopia.com'),
+    'sms_configured' => (bool) env('SMS_ETHIOPIA_API_KEY', ''),
 ];

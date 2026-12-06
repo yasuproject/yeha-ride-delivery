@@ -20,6 +20,15 @@ const brandForm = ref({ ...tenantStore.branding });
 const fareForm = ref({ ...tenantStore.fareConfig });
 const moduleForm = ref({ ...tenantStore.modules });
 
+const smsForm = ref({
+  provider: window.config?.smsProvider || 'sms_ethiopia',
+  baseUrl: window.config?.smsBaseUrl || 'https://smsethiopia.com',
+  apiKey: '',
+  sendPath: '/api/v2/sms/send',
+  statusPathPrefix: '/api/v2/sms/',
+});
+const smsConfiguredOnServer = Boolean(window.config?.smsConfigured);
+
 const roles = ref([]);
 const selectedRoleKey = ref('dispatcher');
 const auditLogs = ref([]);
@@ -53,10 +62,44 @@ const rbacActions = [
   'manage_settings',
 ];
 
+function smsStorageKey() {
+  return `yr_sms_gateway_${tenantStore.activeCompanyId || 'default'}`;
+}
+
+function loadSmsConfig() {
+  try {
+    const raw = localStorage.getItem(smsStorageKey());
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      smsForm.value = { ...smsForm.value, ...parsed };
+    } else {
+      smsForm.value.apiKey = '';
+      smsForm.value.provider = window.config?.smsProvider || 'sms_ethiopia';
+      smsForm.value.baseUrl = window.config?.smsBaseUrl || 'https://smsethiopia.com';
+    }
+  } catch {
+    // ignore local config errors
+  }
+}
+
+function saveSmsConfig() {
+  localStorage.setItem(smsStorageKey(), JSON.stringify(smsForm.value));
+  settingsService.recordAudit({
+    companyId: tenantStore.activeCompanyId,
+    actorName: authStore.user?.name || 'Admin',
+    actorRole: authStore.user?.role || 'company_admin',
+    action: 'settings.sms_gateway_updated',
+    resource: 'SMS Gateway',
+    details: `Provider ${smsForm.value.provider}, Base URL ${smsForm.value.baseUrl}`,
+  });
+  toastStore.push({ title: 'SMS Gateway', description: t('app.save'), variant: 'success' });
+}
+
 function syncForms() {
   brandForm.value = { ...tenantStore.branding };
   fareForm.value = { ...tenantStore.fareConfig };
   moduleForm.value = { ...tenantStore.modules };
+  loadSmsConfig();
 }
 
 async function loadSecurityData() {
@@ -255,6 +298,52 @@ watch(() => tenantStore.activeCompanyId, () => {
           <div><span class="font-bold text-neutral-950 dark:text-white">Laravel API Endpoint:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.apiBaseUrl }}</span></div>
           <div><span class="font-bold text-neutral-950 dark:text-white">API Mode:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.apiMode }}</span></div>
           <div><span class="font-bold text-neutral-950 dark:text-white">Google Maps Key:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.googleMapsApiKey ? 'Configured via VITE_GOOGLE_MAPS_API_KEY' : 'Tactical Fallback Active' }}</span></div>
+        </div>
+
+        <div class="border-t border-neutral-200 pt-4 space-y-4 dark:border-neutral-800">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">SMS Gateway (SMS Ethiopia v2)</h3>
+              <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Configure SMS API for OTP/notifications. Server key should be set in <span class="font-mono">.env</span> (never expose in frontend).</p>
+            </div>
+            <span class="rounded-full px-2.5 py-1 text-[10px] font-bold" :class="smsConfiguredOnServer ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+              {{ smsConfiguredOnServer ? 'Server Key Configured' : 'Server Key Missing' }}
+            </span>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Provider</label>
+              <input v-model="smsForm.provider" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Base URL</label>
+              <input v-model="smsForm.baseUrl" type="url" placeholder="https://smsethiopia.com" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Send Endpoint (v2)</label>
+              <input v-model="smsForm.sendPath" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Status Endpoint Prefix</label>
+              <input v-model="smsForm.statusPathPrefix" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">API Key (local reference only)</label>
+              <input v-model="smsForm.apiKey" type="password" placeholder="Set real key in server .env: SMS_ETHIOPIA_API_KEY" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+              <p class="mt-1 text-[11px] text-neutral-600 dark:text-neutral-300">For production, set <span class="font-mono">SMS_ETHIOPIA_API_KEY</span> in server <span class="font-mono">.env</span>. This field is stored locally in browser settings for admin reference.</p>
+            </div>
+          </div>
+
+          <div class="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-[11px] text-neutral-700 dark:bg-neutral-950 dark:border-neutral-800 dark:text-neutral-200 space-y-1">
+            <div><span class="font-semibold">Send URL:</span> <span class="font-mono">{{ (smsForm.baseUrl || '').replace(/\/$/, '') + smsForm.sendPath }}</span></div>
+            <div><span class="font-semibold">Status URL:</span> <span class="font-mono">{{ (smsForm.baseUrl || '').replace(/\/$/, '') + smsForm.statusPathPrefix + '{id}' }}</span></div>
+            <div><span class="font-semibold">Auth header:</span> <span class="font-mono">KEY: &lt;SMS_ETHIOPIA_API_KEY&gt;</span></div>
+          </div>
+
+          <button type="button" @click="saveSmsConfig" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">
+            Save SMS Gateway Config
+          </button>
         </div>
 
         <button type="button" @click="saveModules" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
