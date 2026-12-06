@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Rules\EthiopianPhone;
+use App\Services\SmsEthiopiaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -127,6 +128,7 @@ class DriverController extends Controller
         ]);
 
         $driver = Driver::findOrFail($id);
+        $previousStatus = $driver->verification_status;
         $driver->verification_status = $data['verificationStatus'];
 
         if (in_array($data['verificationStatus'], ['suspended', 'rejected'], true)) {
@@ -134,8 +136,18 @@ class DriverController extends Controller
         }
 
         $driver->save();
+        $driver = $driver->fresh();
 
-        return response()->json($driver->fresh()->toApiArray());
+        if ($data['verificationStatus'] === 'approved' && $previousStatus !== 'approved') {
+            $fullName = trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
+            if ($fullName === '') {
+                $fullName = $driver->name ?: 'Driver';
+            }
+            $message = "Hello {$fullName}, your Yeha Ride registration is approved. You can start driving now.";
+            app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
+        }
+
+        return response()->json($driver->toApiArray());
     }
 
     public function updateAvailability(Request $request, string $id): JsonResponse
