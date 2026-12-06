@@ -1,0 +1,9 @@
+﻿---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/pxo33amcigrf/ride.sebrisat.com/
+    - /bin/rsync -a --exclude='.git/' --exclude='.env' --exclude='storage/' --exclude='vendor/' --exclude='node_modules/' --exclude='public/storage' ./ $DEPLOYPATH
+    - cd /home/pxo33amcigrf/ride.sebrisat.com && /usr/local/bin/composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+    - cd /home/pxo33amcigrf/ride.sebrisat.com && /usr/local/bin/php artisan optimize:clear
+    - cd /home/pxo33amcigrf/ride.sebrisat.com && /usr/local/bin/php artisan config:cache
+    - cd /home/pxo33amcigrf/ride.sebrisat.com && /usr/local/bin/php artisan view:cache
