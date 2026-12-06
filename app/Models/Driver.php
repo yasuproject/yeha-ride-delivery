@@ -1,0 +1,57 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\ApiModel;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Driver extends Model
+{
+    use ApiModel, HasFactory;
+
+    protected $table = 'drivers';
+
+    protected $fillable = [
+        'id',
+        'company_id',
+        'name',
+        'phone',
+        'email',
+        'avatar_url',
+        'vehicle_model',
+        'vehicle_color',
+        'plate_number',
+        'vehicle_type',
+        'availability',
+        'verification_status',
+        'location',
+        'last_location_at',
+        'rating',
+        'total_rides',
+        'earnings_today',
+        'wallet_balance',
+        'complaints_count',
+        'joined_at',
+        'documents',
+    ];
+
+    protected $casts = [
+        'location' => 'array',
+        'documents' => 'array',
+        'last_location_at' => 'datetime',
+        'rating' => 'float',
+        'total_rides' => 'integer',
+        'earnings_today' => 'float',
+        'wallet_balance' => 'float',
+        'complaints_count' => 'integer',
+    ];
+
+    protected $hidden = ['created_at', 'updated_at'];
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class, 'company_id');
+    }
+}
