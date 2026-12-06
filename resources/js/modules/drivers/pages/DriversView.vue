@@ -32,18 +32,17 @@ const serviceTypeOptions = [
 const newDriver = ref({
   firstName: '',
   lastName: '',
-  phone: '+2519',
+  phone: '+251',
   email: '',
   vehicleModel: '',
-  vehicleColor: 'Black',
-  plateNumber: 'TG-3-',
+  vehicleColor: '',
+  plateNumber: '',
   vehicleType: 'sedan',
   drivingLicenseNumber: '',
   serviceTypes: ['ride'],
+  profileImage: null,
   carImage: null,
   driverLicenseImage: null,
-  insuranceImage: null,
-  businessLicenseImage: null,
   libreImage: null,
   nationalIdFrontImage: null,
   nationalIdBackImage: null,
@@ -129,8 +128,8 @@ async function handleCreateDriver() {
     lastName: newDriver.value.lastName.trim(),
     phone,
     email: newDriver.value.email.trim(),
-    vehicleModel: newDriver.value.vehicleModel.trim() || 'Toyota Corolla',
-    vehicleColor: newDriver.value.vehicleColor.trim() || 'Black',
+    vehicleModel: newDriver.value.vehicleModel.trim() || 'Vehicle',
+    vehicleColor: newDriver.value.vehicleColor.trim() || 'N/A',
     plateNumber: newDriver.value.plateNumber.trim(),
     drivingLicenseNumber: newDriver.value.drivingLicenseNumber.trim(),
     vehicleType: newDriver.value.vehicleType,
@@ -138,10 +137,9 @@ async function handleCreateDriver() {
     availability: 'offline',
     verificationStatus: 'pending',
     location: MEKELLE_LANDMARKS[1],
+    profileImage: newDriver.value.profileImage,
     carImage: newDriver.value.carImage,
     driverLicenseImage: newDriver.value.driverLicenseImage,
-    insuranceImage: newDriver.value.insuranceImage,
-    businessLicenseImage: newDriver.value.businessLicenseImage,
     libreImage: newDriver.value.libreImage,
     nationalIdFrontImage: newDriver.value.nationalIdFrontImage,
     nationalIdBackImage: newDriver.value.nationalIdBackImage,
@@ -149,7 +147,7 @@ async function handleCreateDriver() {
       {
         id: `doc_${Date.now()}`,
         type: 'driving_license',
-        documentNumber: newDriver.value.drivingLicenseNumber || 'ETH-DL-NEW',
+        documentNumber: newDriver.value.drivingLicenseNumber || 'PENDING',
         expiresAt: '2029-01-01',
         status: 'pending',
       },
@@ -162,18 +160,17 @@ async function handleCreateDriver() {
   newDriver.value = {
     firstName: '',
     lastName: '',
-    phone: '+2519',
+    phone: '+251',
     email: '',
     vehicleModel: '',
-    vehicleColor: 'Black',
-    plateNumber: 'TG-3-',
+    vehicleColor: '',
+    plateNumber: '',
     vehicleType: 'sedan',
     drivingLicenseNumber: '',
     serviceTypes: ['ride'],
+    profileImage: null,
     carImage: null,
     driverLicenseImage: null,
-    insuranceImage: null,
-    businessLicenseImage: null,
     libreImage: null,
     nationalIdFrontImage: null,
     nationalIdBackImage: null,
@@ -364,7 +361,7 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
             <p v-if="phoneError" class="mt-1 text-[11px] font-medium text-red-600">{{ phoneError }}</p>
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email (optional)</label>
             <input v-model="newDriver.email" type="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
           </div>
         </div>
@@ -415,6 +412,10 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Profile Image</label>
+            <input type="file" accept="image/*" @change="setFile('profileImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Car Image</label>
             <input type="file" accept="image/*" @change="setFile('carImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
@@ -423,15 +424,7 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
             <input type="file" accept="image/*" @change="setFile('driverLicenseImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Insurance Subscription Image</label>
-            <input type="file" accept="image/*" @change="setFile('insuranceImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Business License Image</label>
-            <input type="file" accept="image/*" @change="setFile('businessLicenseImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Libre Image</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Livre Image</label>
             <input type="file" accept="image/*" @change="setFile('libreImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>

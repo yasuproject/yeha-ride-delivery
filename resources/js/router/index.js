@@ -20,8 +20,12 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/login' },
 ];
 
+const base = (typeof window !== 'undefined' && window.config?.appBaseUrl)
+  ? window.config.appBaseUrl + '/'
+  : '/';
+
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(base),
   routes,
 });
 

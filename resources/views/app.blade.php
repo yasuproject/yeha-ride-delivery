@@ -10,13 +10,15 @@
     <!-- App Configuration (runtime, injected by Laravel) -->
     @php
         $apiBase = config('frontend.api_base_url', '/api/v1');
+        $appBase = rtrim(request()->getBaseUrl(), '/'); // supports subfolder (e.g. /public) and root
         $apiBaseUrl = \Illuminate\Support\Str::startsWith($apiBase, ['http://', 'https://'])
             ? $apiBase
-            : url($apiBase);
+            : $appBase . '/' . ltrim($apiBase, '/');
     @endphp
     <script>
         window.config = {
             appName: @json(config('frontend.app_name', config('app.name', 'Yeha Ride'))),
+            appBaseUrl: @json($appBase),
             apiBaseUrl: @json(rtrim($apiBaseUrl, '/')),
             apiMode: @json(config('frontend.api_mode', 'laravel')),
             defaultLanguage: @json(config('frontend.default_language', 'en')),

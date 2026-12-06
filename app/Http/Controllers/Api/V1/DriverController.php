@@ -44,6 +44,7 @@ class DriverController extends Controller
             'phone' => ['required', 'string', new EthiopianPhone],
             'email' => ['nullable', 'string', 'email', 'max:150'],
             'avatarUrl' => ['nullable', 'string'],
+            'profileImage' => ['nullable', 'file', 'image', 'max:5120'],
             'vehicleModel' => ['required', 'string', 'max:150'],
             'vehicleColor' => ['nullable', 'string', 'max:50'],
             'plateNumber' => ['required', 'string', 'max:50'],
@@ -57,8 +58,6 @@ class DriverController extends Controller
             'documents' => ['sometimes', 'array'],
             'carImage' => ['nullable', 'file', 'image', 'max:5120'],
             'driverLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'insuranceImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'businessLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
             'libreImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdFrontImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdBackImage' => ['nullable', 'file', 'image', 'max:5120'],
@@ -83,6 +82,8 @@ class DriverController extends Controller
             return '/storage/' . ltrim($path, '/');
         };
 
+        $profileImage = $upload('profileImage');
+
         $driver = Driver::create([
             'id' => 'drv_' . Str::lower(Str::random(10)),
             'company_id' => $this->tenantId($request) ?? $request->user()->company_id,
@@ -91,11 +92,9 @@ class DriverController extends Controller
             'name' => $fullName ?: ($data['phone']),
             'phone' => $data['phone'],
             'email' => $data['email'] ?? null,
-            'avatar_url' => $data['avatarUrl'] ?? null,
+            'avatar_url' => $profileImage ?: ($data['avatarUrl'] ?? null),
             'car_image' => $upload('carImage'),
             'driver_license_image' => $upload('driverLicenseImage'),
-            'insurance_image' => $upload('insuranceImage'),
-            'business_license_image' => $upload('businessLicenseImage'),
             'libre_image' => $upload('libreImage'),
             'national_id_front_image' => $upload('nationalIdFrontImage'),
             'national_id_back_image' => $upload('nationalIdBackImage'),

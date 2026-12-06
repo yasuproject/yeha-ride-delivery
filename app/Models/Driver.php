@@ -24,8 +24,6 @@ class Driver extends Model
         'avatar_url',
         'car_image',
         'driver_license_image',
-        'insurance_image',
-        'business_license_image',
         'libre_image',
         'national_id_front_image',
         'national_id_back_image',

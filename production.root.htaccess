@@ -1,0 +1,8 @@
+﻿<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # For shared hosting when DocumentRoot cannot be changed to /public.
+    # Redirect requests to Laravel public/ folder.
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L,QSA]
+</IfModule>
