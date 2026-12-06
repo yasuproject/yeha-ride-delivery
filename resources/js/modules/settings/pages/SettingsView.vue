@@ -67,30 +67,46 @@ function smsStorageKey() {
 }
 
 function loadSmsConfig() {
+  const fromCompany = tenantStore.activeTenant?.modules?.smsGateway || {};
+  smsForm.value = {
+    ...smsForm.value,
+    provider: fromCompany.provider || window.config?.smsProvider || 'sms_ethiopia',
+    baseUrl: fromCompany.baseUrl || window.config?.smsBaseUrl || 'https://smsethiopia.com',
+    sendPath: fromCompany.sendPath || '/api/v2/sms/send',
+    statusPathPrefix: fromCompany.statusPathPrefix || '/api/v2/sms/',
+  };
   try {
     const raw = localStorage.getItem(smsStorageKey());
     if (raw) {
       const parsed = JSON.parse(raw);
-      smsForm.value = { ...smsForm.value, ...parsed };
-    } else {
-      smsForm.value.apiKey = '';
-      smsForm.value.provider = window.config?.smsProvider || 'sms_ethiopia';
-      smsForm.value.baseUrl = window.config?.smsBaseUrl || 'https://smsethiopia.com';
+      // keep API key local-only reference
+      if (parsed.apiKey) smsForm.value.apiKey = parsed.apiKey;
     }
   } catch {
     // ignore local config errors
   }
 }
 
-function saveSmsConfig() {
-  localStorage.setItem(smsStorageKey(), JSON.stringify(smsForm.value));
+async function saveSmsConfig() {
+  const payload = {
+    provider: smsForm.value.provider,
+    baseUrl: smsForm.value.baseUrl,
+    sendPath: smsForm.value.sendPath,
+    statusPathPrefix: smsForm.value.statusPathPrefix,
+  };
+  await tenantStore.updateModules({
+    ...(tenantStore.activeTenant?.modules || {}),
+    smsGateway: payload,
+  });
+  // API key stays local only (never stored in DB)
+  localStorage.setItem(smsStorageKey(), JSON.stringify({ apiKey: smsForm.value.apiKey || '' }));
   settingsService.recordAudit({
     companyId: tenantStore.activeCompanyId,
     actorName: authStore.user?.name || 'Admin',
     actorRole: authStore.user?.role || 'company_admin',
     action: 'settings.sms_gateway_updated',
     resource: 'SMS Gateway',
-    details: `Provider ${smsForm.value.provider}, Base URL ${smsForm.value.baseUrl}`,
+    details: `Provider ${payload.provider}, Base URL ${payload.baseUrl}`,
   });
   toastStore.push({ title: 'SMS Gateway', description: t('app.save'), variant: 'success' });
 }
