@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Plus, Star } from 'lucide-vue-next';
 import DataTable from '@/components/tables/DataTable.vue';
 import SlideDrawer from '@/components/common/SlideDrawer.vue';
@@ -9,6 +10,7 @@ import { driverService } from '@/modules/drivers/services/driverService';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
+import { formatCurrency } from '@/utils/formatters';
 
 const { t } = useI18n();
 const authStore = useAuthStore();
@@ -29,6 +31,7 @@ const newDriver = ref({
   vehicleColor: 'Black',
   plateNumber: 'TG-3-',
   vehicleType: 'sedan',
+  licenseNumber: '',
 });
 
 const filteredDrivers = computed(() => {

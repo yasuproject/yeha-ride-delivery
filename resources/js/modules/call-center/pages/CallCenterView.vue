@@ -10,6 +10,7 @@ import { rideService } from '@/modules/rides/services/rideService';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
+import { formatCurrency, formatDateTime } from '@/utils/formatters';
 
 const { t } = useI18n();
 const authStore = useAuthStore();
