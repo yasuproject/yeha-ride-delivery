@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
+use App\Rules\EthiopianPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class DriverController extends Controller
 {
@@ -28,32 +30,81 @@ class DriverController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        // Normalize phone before validation (supports 09..., 9..., +2510..., etc.)
+        if ($request->has('phone')) {
+            $request->merge([
+                'phone' => EthiopianPhone::normalize((string) $request->input('phone', '')),
+            ]);
+        }
+
         $data = $request->validate([
-            'name' => ['required', 'string'],
-            'phone' => ['required', 'string'],
-            'email' => ['nullable', 'string'],
+            'firstName' => ['nullable', 'string', 'max:100'],
+            'lastName' => ['nullable', 'string', 'max:100'],
+            'name' => ['nullable', 'string', 'max:200'],
+            'phone' => ['required', 'string', new EthiopianPhone],
+            'email' => ['nullable', 'string', 'email', 'max:150'],
             'avatarUrl' => ['nullable', 'string'],
-            'vehicleModel' => ['required', 'string'],
-            'vehicleColor' => ['required', 'string'],
-            'plateNumber' => ['required', 'string'],
-            'vehicleType' => ['sometimes', 'string'],
+            'vehicleModel' => ['required', 'string', 'max:150'],
+            'vehicleColor' => ['nullable', 'string', 'max:50'],
+            'plateNumber' => ['required', 'string', 'max:50'],
+            'drivingLicenseNumber' => ['nullable', 'string', 'max:100'],
+            'vehicleType' => ['sometimes', 'string', 'max:50'],
+            'serviceTypes' => ['nullable', 'array'],
+            'serviceTypes.*' => ['string', Rule::in(['ride', 'delivery', 'carwash'])],
             'availability' => ['sometimes', 'string'],
             'verificationStatus' => ['sometimes', 'string'],
             'location' => ['nullable', 'array'],
             'documents' => ['sometimes', 'array'],
+            'carImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'driverLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'insuranceImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'businessLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'libreImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'nationalIdFrontImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'nationalIdBackImage' => ['nullable', 'file', 'image', 'max:5120'],
         ]);
 
+        $firstName = trim((string) ($data['firstName'] ?? ''));
+        $lastName = trim((string) ($data['lastName'] ?? ''));
+        $fullName = trim((string) ($data['name'] ?? ''));
+        if ($fullName === '') {
+            $fullName = trim($firstName . ' ' . $lastName);
+        }
+        if ($firstName === '' && $fullName !== '') {
+            $parts = preg_split('/\s+/', $fullName, 2);
+            $firstName = $parts[0] ?? '';
+            $lastName = $parts[1] ?? '';
+        }
+
+        $disk = 'public';
+        $upload = function (string $key) use ($request, $disk): ?string {
+            if (!$request->hasFile($key)) return null;
+            $path = $request->file($key)->store('drivers', $disk);
+            return '/storage/' . ltrim($path, '/');
+        };
+
         $driver = Driver::create([
-            'id' => 'drv_'.Str::lower(Str::random(10)),
+            'id' => 'drv_' . Str::lower(Str::random(10)),
             'company_id' => $this->tenantId($request) ?? $request->user()->company_id,
-            'name' => $data['name'],
+            'first_name' => $firstName ?: null,
+            'last_name' => $lastName ?: null,
+            'name' => $fullName ?: ($data['phone']),
             'phone' => $data['phone'],
             'email' => $data['email'] ?? null,
             'avatar_url' => $data['avatarUrl'] ?? null,
+            'car_image' => $upload('carImage'),
+            'driver_license_image' => $upload('driverLicenseImage'),
+            'insurance_image' => $upload('insuranceImage'),
+            'business_license_image' => $upload('businessLicenseImage'),
+            'libre_image' => $upload('libreImage'),
+            'national_id_front_image' => $upload('nationalIdFrontImage'),
+            'national_id_back_image' => $upload('nationalIdBackImage'),
             'vehicle_model' => $data['vehicleModel'],
-            'vehicle_color' => $data['vehicleColor'],
+            'vehicle_color' => $data['vehicleColor'] ?? 'Black',
             'plate_number' => $data['plateNumber'],
+            'driving_license_number' => $data['drivingLicenseNumber'] ?? null,
             'vehicle_type' => $data['vehicleType'] ?? 'sedan',
+            'service_types' => $data['serviceTypes'] ?? ['ride'],
             'availability' => $data['availability'] ?? 'offline',
             'verification_status' => $data['verificationStatus'] ?? 'pending',
             'location' => $data['location'] ?? ['lat' => 13.4967, 'lng' => 39.4753, 'address' => 'Mekelle'],

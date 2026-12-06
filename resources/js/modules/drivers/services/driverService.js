@@ -23,7 +23,27 @@ export const driverService = {
 
   async create(companyId, payload) {
     if (appEnv.apiMode === 'laravel') {
-      const { data } = await httpClient.post('/drivers', payload);
+      const hasFiles = Object.values(payload).some((v) => v instanceof File);
+      let body = payload;
+      const config = {};
+      if (hasFiles) {
+        const fd = new FormData();
+        Object.entries(payload).forEach(([key, value]) => {
+          if (value === undefined || value === null || value === '') return;
+          if (Array.isArray(value)) {
+            value.forEach((item) => fd.append(`${key}[]`, item));
+          } else if (value instanceof File) {
+            fd.append(key, value);
+          } else if (typeof value === 'object') {
+            fd.append(key, JSON.stringify(value));
+          } else {
+            fd.append(key, String(value));
+          }
+        });
+        body = fd;
+        config.headers = { 'Content-Type': undefined }; // let browser set multipart boundary
+      }
+      const { data } = await httpClient.post('/drivers', body, config);
       return data;
     }
     const created = {

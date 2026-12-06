@@ -23,16 +23,68 @@ const filterMode = ref('all');
 const selectedDriver = ref(null);
 const createOpen = ref(false);
 
+const serviceTypeOptions = [
+  { value: 'ride', label: 'Ride' },
+  { value: 'delivery', label: 'Delivery' },
+  { value: 'carwash', label: 'Car Wash' },
+];
+
 const newDriver = ref({
-  name: '',
-  phone: '+251 914 ',
+  firstName: '',
+  lastName: '',
+  phone: '+2519',
   email: '',
   vehicleModel: '',
   vehicleColor: 'Black',
   plateNumber: 'TG-3-',
   vehicleType: 'sedan',
-  licenseNumber: '',
+  drivingLicenseNumber: '',
+  serviceTypes: ['ride'],
+  carImage: null,
+  driverLicenseImage: null,
+  insuranceImage: null,
+  businessLicenseImage: null,
+  libreImage: null,
+  nationalIdFrontImage: null,
+  nationalIdBackImage: null,
 });
+const phoneError = ref('');
+
+function normalizeEthiopianPhone(value) {
+  let phone = String(value || '').replace(/[\s\-()]+/g, '').trim();
+  if (phone.startsWith('+251')) phone = phone.slice(4);
+  else if (phone.startsWith('251') && phone.length > 9) phone = phone.slice(3);
+  if (phone.startsWith('0')) phone = phone.slice(1);
+  phone = phone.replace(/\D+/g, '');
+  return phone ? `+251${phone}` : '+251';
+}
+
+function isValidEthiopianPhone(value) {
+  return /^\+251[97]\d{8}$/.test(normalizeEthiopianPhone(value));
+}
+
+function onPhoneInput(e) {
+  const raw = e.target.value;
+  const normalized = normalizeEthiopianPhone(raw);
+  newDriver.value.phone = normalized;
+  phoneError.value = normalized.length > 4 && !isValidEthiopianPhone(normalized)
+    ? 'Use +251 followed by 9 or 7 and 8 digits (e.g. +2519XXXXXXXX).'
+    : '';
+}
+
+function setFile(field, event) {
+  const file = event.target.files?.[0] || null;
+  newDriver.value[field] = file;
+}
+
+function toggleServiceType(type) {
+  const current = newDriver.value.serviceTypes;
+  if (current.includes(type)) {
+    newDriver.value.serviceTypes = current.filter((t) => t !== type);
+  } else {
+    newDriver.value.serviceTypes = [...current, type];
+  }
+}
 
 const filteredDrivers = computed(() => {
   if (filterMode.value === 'online') return drivers.value.filter((d) => d.availability === 'online');
@@ -60,31 +112,72 @@ async function loadDrivers() {
 }
 
 async function handleCreateDriver() {
-  if (!newDriver.value.name.trim() || !newDriver.value.plateNumber.trim()) return;
+  const phone = normalizeEthiopianPhone(newDriver.value.phone);
+  newDriver.value.phone = phone;
+  if (!newDriver.value.firstName.trim() || !newDriver.value.lastName.trim() || !newDriver.value.plateNumber.trim()) return;
+  if (!isValidEthiopianPhone(phone)) {
+    phoneError.value = 'Use +251 followed by 9 or 7 and 8 digits (e.g. +251914000000).';
+    return;
+  }
+  if (!newDriver.value.serviceTypes.length) {
+    toastStore.push({ title: 'Service type required', description: 'Select at least one service type.', variant: 'warning' });
+    return;
+  }
+
   const created = await driverService.create(tenantStore.activeCompanyId, {
-    name: newDriver.value.name.trim(),
-    phone: newDriver.value.phone.trim(),
+    firstName: newDriver.value.firstName.trim(),
+    lastName: newDriver.value.lastName.trim(),
+    phone,
     email: newDriver.value.email.trim(),
     vehicleModel: newDriver.value.vehicleModel.trim() || 'Toyota Corolla',
-    vehicleColor: newDriver.value.vehicleColor.trim(),
+    vehicleColor: newDriver.value.vehicleColor.trim() || 'Black',
     plateNumber: newDriver.value.plateNumber.trim(),
+    drivingLicenseNumber: newDriver.value.drivingLicenseNumber.trim(),
     vehicleType: newDriver.value.vehicleType,
+    serviceTypes: newDriver.value.serviceTypes,
     availability: 'offline',
     verificationStatus: 'pending',
     location: MEKELLE_LANDMARKS[1],
-    lastLocationAt: new Date().toISOString(),
+    carImage: newDriver.value.carImage,
+    driverLicenseImage: newDriver.value.driverLicenseImage,
+    insuranceImage: newDriver.value.insuranceImage,
+    businessLicenseImage: newDriver.value.businessLicenseImage,
+    libreImage: newDriver.value.libreImage,
+    nationalIdFrontImage: newDriver.value.nationalIdFrontImage,
+    nationalIdBackImage: newDriver.value.nationalIdBackImage,
     documents: [
       {
         id: `doc_${Date.now()}`,
         type: 'driving_license',
-        documentNumber: newDriver.value.licenseNumber || 'ETH-DL-NEW',
+        documentNumber: newDriver.value.drivingLicenseNumber || 'ETH-DL-NEW',
         expiresAt: '2029-01-01',
         status: 'pending',
       },
     ],
   });
+
   drivers.value.unshift(created);
   createOpen.value = false;
+  phoneError.value = '';
+  newDriver.value = {
+    firstName: '',
+    lastName: '',
+    phone: '+2519',
+    email: '',
+    vehicleModel: '',
+    vehicleColor: 'Black',
+    plateNumber: 'TG-3-',
+    vehicleType: 'sedan',
+    drivingLicenseNumber: '',
+    serviceTypes: ['ride'],
+    carImage: null,
+    driverLicenseImage: null,
+    insuranceImage: null,
+    businessLicenseImage: null,
+    libreImage: null,
+    nationalIdFrontImage: null,
+    nationalIdBackImage: null,
+  };
   toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
 }
 
@@ -245,23 +338,40 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
     <!-- Register Driver Drawer -->
     <SlideDrawer :open="createOpen" :title="t('drivers.registerDriver')" @close="createOpen = false">
       <form class="space-y-4" @submit.prevent="handleCreateDriver">
-        <div>
-          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Full Name</label>
-          <input v-model="newDriver.name" required type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
-        </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Phone</label>
-            <input v-model="newDriver.phone" required type="tel" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">First Name</label>
+            <input v-model="newDriver.firstName" required type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Last Name</label>
+            <input v-model="newDriver.lastName" required type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Phone Number (Ethiopia)</label>
+            <input
+              :value="newDriver.phone"
+              @input="onPhoneInput"
+              required
+              type="tel"
+              placeholder="+2519XXXXXXXX"
+              class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+            />
+            <p class="mt-1 text-[11px] text-neutral-600 dark:text-neutral-300">Format: +251 then 9/7 + 8 digits (0 after +251 is removed automatically).</p>
+            <p v-if="phoneError" class="mt-1 text-[11px] font-medium text-red-600">{{ phoneError }}</p>
           </div>
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email</label>
             <input v-model="newDriver.email" type="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
           </div>
         </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Model</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Model / Name</label>
             <input v-model="newDriver.vehicleModel" required type="text" placeholder="Toyota Corolla 2022" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
           </div>
           <div>
@@ -269,9 +379,69 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
             <input v-model="newDriver.plateNumber" required type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
           </div>
         </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Driving License Number</label>
+            <input v-model="newDriver.drivingLicenseNumber" type="text" placeholder="TG-DL-..." class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Color</label>
+            <input v-model="newDriver.vehicleColor" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+          </div>
+        </div>
+
         <div>
-          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Driving License Number</label>
-          <input v-model="newDriver.licenseNumber" type="text" placeholder="TG-DL-..." class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Drive Method (select one or more)</label>
+          <div class="mt-2 flex flex-wrap gap-3">
+            <label
+              v-for="opt in serviceTypeOptions"
+              :key="opt.value"
+              class="inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold cursor-pointer"
+              :class="newDriver.serviceTypes.includes(opt.value)
+                ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-400 dark:bg-amber-950/30 dark:text-amber-200'
+                : 'border-neutral-300 text-neutral-800 dark:border-neutral-700 dark:text-neutral-200'"
+            >
+              <input
+                type="checkbox"
+                class="h-3.5 w-3.5 rounded-full border-neutral-400 text-amber-600 focus:ring-amber-500"
+                :checked="newDriver.serviceTypes.includes(opt.value)"
+                @change="toggleServiceType(opt.value)"
+              />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Car Image</label>
+            <input type="file" accept="image/*" @change="setFile('carImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Driver License Image</label>
+            <input type="file" accept="image/*" @change="setFile('driverLicenseImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Insurance Subscription Image</label>
+            <input type="file" accept="image/*" @change="setFile('insuranceImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Business License Image</label>
+            <input type="file" accept="image/*" @change="setFile('businessLicenseImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Libre Image</label>
+            <input type="file" accept="image/*" @change="setFile('libreImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">National ID (Front)</label>
+            <input type="file" accept="image/*" @change="setFile('nationalIdFrontImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">National ID (Back)</label>
+            <input type="file" accept="image/*" @change="setFile('nationalIdBackImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
         </div>
       </form>
       <template #footer>
