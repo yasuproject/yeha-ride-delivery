@@ -24,6 +24,7 @@ const selectedDriver = ref(null);
 const createOpen = ref(false);
 const editing = ref(false);
 const editForm = ref({});
+const imagePreview = ref('');
 
 const serviceTypeOptions = [
   { value: 'ride', label: 'Ride' },
@@ -346,12 +347,12 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
         <div>
           <h4 class="font-display text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200">Documents / Images</h4>
           <div class="mt-2 grid grid-cols-2 gap-3">
-            <a v-if="selectedDriver.avatarUrl" :href="selectedDriver.avatarUrl" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.avatarUrl" class="h-24 w-full object-cover rounded mb-1" /><span>Profile</span></a>
-            <a v-if="selectedDriver.carImage" :href="selectedDriver.carImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.carImage" class="h-24 w-full object-cover rounded mb-1" /><span>Car</span></a>
-            <a v-if="selectedDriver.driverLicenseImage" :href="selectedDriver.driverLicenseImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.driverLicenseImage" class="h-24 w-full object-cover rounded mb-1" /><span>Driver License</span></a>
-            <a v-if="selectedDriver.libreImage" :href="selectedDriver.libreImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.libreImage" class="h-24 w-full object-cover rounded mb-1" /><span>Livre</span></a>
-            <a v-if="selectedDriver.nationalIdFrontImage" :href="selectedDriver.nationalIdFrontImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.nationalIdFrontImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Front</span></a>
-            <a v-if="selectedDriver.nationalIdBackImage" :href="selectedDriver.nationalIdBackImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.nationalIdBackImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Back</span></a>
+            <button v-if="selectedDriver.avatarUrl" type="button" @click="imagePreview = selectedDriver.avatarUrl" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.avatarUrl" class="h-24 w-full object-cover rounded mb-1" /><span>Profile</span></button>
+            <button v-if="selectedDriver.carImage" type="button" @click="imagePreview = selectedDriver.carImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.carImage" class="h-24 w-full object-cover rounded mb-1" /><span>Car</span></button>
+            <button v-if="selectedDriver.driverLicenseImage" type="button" @click="imagePreview = selectedDriver.driverLicenseImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.driverLicenseImage" class="h-24 w-full object-cover rounded mb-1" /><span>Driver License</span></button>
+            <button v-if="selectedDriver.libreImage" type="button" @click="imagePreview = selectedDriver.libreImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.libreImage" class="h-24 w-full object-cover rounded mb-1" /><span>Livre</span></button>
+            <button v-if="selectedDriver.nationalIdFrontImage" type="button" @click="imagePreview = selectedDriver.nationalIdFrontImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.nationalIdFrontImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Front</span></button>
+            <button v-if="selectedDriver.nationalIdBackImage" type="button" @click="imagePreview = selectedDriver.nationalIdBackImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.nationalIdBackImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Back</span></button>
           </div>
         </div>
 
@@ -493,5 +494,12 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
         </div>
       </template>
     </SlideDrawer>
+
+    <div v-if="imagePreview" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4" @click.self="imagePreview = ''">
+      <div class="relative max-h-[90vh] max-w-5xl w-full">
+        <button type="button" class="absolute right-2 top-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-bold text-neutral-900" @click="imagePreview = ''">Close</button>
+        <img :src="imagePreview" alt="Preview" class="max-h-[90vh] w-full rounded-xl object-contain bg-white" />
+      </div>
+    </div>
   </div>
 </template>
