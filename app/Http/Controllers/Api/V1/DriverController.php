@@ -163,4 +163,55 @@ class DriverController extends Controller
 
         return response()->json($driver->fresh()->toApiArray());
     }
+
+    public function update(Request $request, string $id): JsonResponse
+    {
+        $driver = Driver::findOrFail($id);
+        if ($request->has('phone')) {
+            $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        }
+        $data = $request->validate([
+            'firstName' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'lastName' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'name' => ['sometimes', 'nullable', 'string', 'max:200'],
+            'phone' => ['sometimes', 'required', 'string', new EthiopianPhone],
+            'email' => ['sometimes', 'nullable', 'string', 'email', 'max:150'],
+            'vehicleModel' => ['sometimes', 'required', 'string', 'max:150'],
+            'vehicleColor' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'plateNumber' => ['sometimes', 'required', 'string', 'max:50'],
+            'drivingLicenseNumber' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'serviceTypes' => ['sometimes', 'nullable', 'array'],
+            'serviceTypes.*' => ['string', Rule::in(['ride', 'delivery', 'carwash'])],
+        ]);
+
+        $map = [
+            'firstName' => 'first_name',
+            'lastName' => 'last_name',
+            'name' => 'name',
+            'phone' => 'phone',
+            'email' => 'email',
+            'vehicleModel' => 'vehicle_model',
+            'vehicleColor' => 'vehicle_color',
+            'plateNumber' => 'plate_number',
+            'drivingLicenseNumber' => 'driving_license_number',
+            'serviceTypes' => 'service_types',
+        ];
+        foreach ($map as $in => $col) {
+            if (array_key_exists($in, $data)) $driver->{$col} = $data[$in];
+        }
+        $first = $driver->first_name ?: '';
+        $last = $driver->last_name ?: '';
+        $full = trim($first . ' ' . $last);
+        if ($full !== '') $driver->name = $full;
+        $driver->save();
+
+        return response()->json($driver->fresh()->toApiArray());
+    }
+
+    public function destroy(string $id): JsonResponse
+    {
+        $driver = Driver::findOrFail($id);
+        $driver->delete();
+        return response()->json(['ok' => true]);
+    }
 }

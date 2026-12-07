@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Plus, Star } from 'lucide-vue-next';
@@ -22,6 +22,8 @@ const loading = ref(false);
 const filterMode = ref('all');
 const selectedDriver = ref(null);
 const createOpen = ref(false);
+const editing = ref(false);
+const editForm = ref({});
 
 const serviceTypeOptions = [
   { value: 'ride', label: 'Ride' },
@@ -179,11 +181,62 @@ async function handleCreateDriver() {
 }
 
 async function handleVerification(drv, status) {
-  const updated = await driverService.updateVerification(drv.id, status);
-  const idx = drivers.value.findIndex((d) => d.id === updated.id);
-  if (idx !== -1) drivers.value[idx] = updated;
-  selectedDriver.value = updated;
-  toastStore.push({ title: updated.name, description: t(`statuses.${status}`), variant: 'info' });
+  try {
+    const updated = await driverService.updateVerification(drv.id, status);
+    const idx = drivers.value.findIndex((d) => d.id === updated.id);
+    if (idx !== -1) drivers.value[idx] = updated;
+    selectedDriver.value = null;
+    editing.value = false;
+    const msg = status === 'approved'
+      ? `${updated.name} approved. SMS notification sent.`
+      : status === 'rejected'
+        ? `${updated.name} rejected.`
+        : `${updated.name} suspended.`;
+    toastStore.push({ title: status === 'approved' ? 'Driver Approved' : 'Driver Updated', description: msg, variant: status === 'approved' ? 'success' : 'info' });
+  } catch (e) {
+    toastStore.push({ title: 'Action failed', description: e?.message || 'Please try again.', variant: 'error' });
+  }
+}
+
+function startEdit(driver) {
+  editing.value = true;
+  editForm.value = {
+    firstName: driver.firstName || driver.name?.split(' ')?.[0] || '',
+    lastName: driver.lastName || driver.name?.split(' ').slice(1).join(' ') || '',
+    phone: driver.phone || '',
+    email: driver.email || '',
+    vehicleModel: driver.vehicleModel || '',
+    plateNumber: driver.plateNumber || '',
+    drivingLicenseNumber: driver.drivingLicenseNumber || '',
+    serviceTypes: Array.isArray(driver.serviceTypes) ? [...driver.serviceTypes] : ['ride'],
+  };
+}
+
+async function saveEdit() {
+  if (!selectedDriver.value) return;
+  try {
+    const updated = await driverService.update(selectedDriver.value.id, { ...editForm.value });
+    const idx = drivers.value.findIndex((d) => d.id === updated.id);
+    if (idx !== -1) drivers.value[idx] = updated;
+    selectedDriver.value = updated;
+    editing.value = false;
+    toastStore.push({ title: 'Driver updated', description: `${updated.name} saved successfully.`, variant: 'success' });
+  } catch (e) {
+    toastStore.push({ title: 'Update failed', description: e?.message || 'Please try again.', variant: 'error' });
+  }
+}
+
+async function deleteDriver(driver) {
+  if (!driver || !confirm(`Delete ${driver.name}? This cannot be undone.`)) return;
+  try {
+    await driverService.remove(driver.id);
+    drivers.value = drivers.value.filter((d) => d.id !== driver.id);
+    selectedDriver.value = null;
+    editing.value = false;
+    toastStore.push({ title: 'Driver deleted', description: `${driver.name} was removed.`, variant: 'warning' });
+  } catch (e) {
+    toastStore.push({ title: 'Delete failed', description: e?.message || 'Please try again.', variant: 'error' });
+  }
 }
 
 onMounted(loadDrivers);
@@ -264,74 +317,70 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
 
     <!-- Driver Detail Drawer -->
     <SlideDrawer
+    <SlideDrawer
       :open="Boolean(selectedDriver)"
       :title="selectedDriver?.name || ''"
-      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel} A� ${selectedDriver.plateNumber}` : ''"
-      @close="selectedDriver = null"
+      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} • ${selectedDriver.plateNumber || ''}` : ''"
+      @close="selectedDriver = null; editing = false"
     >
       <div v-if="selectedDriver" class="space-y-5 text-sm">
+        <div class="flex items-center gap-4">
+          <img v-if="selectedDriver.avatarUrl" :src="selectedDriver.avatarUrl" alt="Profile" class="h-16 w-16 rounded-full object-cover border border-neutral-200 dark:border-neutral-700" />
+          <div v-else class="h-16 w-16 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-lg">{{ (selectedDriver.name || 'D').slice(0,1) }}</div>
+          <div class="min-w-0">
+            <div class="font-bold text-neutral-950 dark:text-white">{{ selectedDriver.name }}</div>
+            <div class="text-xs text-neutral-600 dark:text-neutral-300">{{ selectedDriver.phone }}</div>
+            <div class="text-xs text-neutral-600 dark:text-neutral-300">{{ selectedDriver.email || 'No email' }}</div>
+          </div>
+        </div>
+
         <div class="grid grid-cols-2 gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
-          <div>
-            <div class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">{{ t('drivers.earnings') }}</div>
-            <div class="mt-1 font-bold text-neutral-950 dark:text-white tabular-nums">{{ formatCurrency(selectedDriver.earningsToday, tenantStore.branding.currency) }}</div>
-          </div>
-          <div>
-            <div class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">{{ t('drivers.wallet') }}</div>
-            <div class="mt-1 font-bold text-neutral-950 dark:text-white tabular-nums">{{ formatCurrency(selectedDriver.walletBalance, tenantStore.branding.currency) }}</div>
-          </div>
-          <div>
-            <div class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">{{ t('rides.title') }}</div>
-            <div class="mt-1 font-semibold text-neutral-950 dark:text-white tabular-nums">{{ selectedDriver.totalRides }}</div>
-          </div>
-          <div>
-            <div class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">{{ t('drivers.complaints') }}</div>
-            <div class="mt-1 font-semibold text-neutral-950 dark:text-white tabular-nums">{{ selectedDriver.complaintsCount }}</div>
-          </div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Status</div><div class="mt-1"><StatusLabel :status="selectedDriver.verificationStatus" /></div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Availability</div><div class="mt-1 font-semibold capitalize">{{ selectedDriver.availability || 'offline' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.earnings') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(selectedDriver.earningsToday, tenantStore.branding.currency) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.wallet') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(selectedDriver.walletBalance, tenantStore.branding.currency) }}</div></div>
         </div>
 
         <div>
-          <h4 class="font-display text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200">{{ t('drivers.license') }}</h4>
-          <div class="mt-2 space-y-2">
-            <div
-              v-for="doc in selectedDriver.documents"
-              :key="doc.id"
-              class="flex items-center justify-between rounded-lg border border-neutral-200 px-3.5 py-2.5 text-xs dark:border-neutral-800"
-            >
-              <div>
-                <div class="font-bold capitalize text-neutral-950 dark:text-white">{{ doc.type.replace(/_/g, ' ') }}</div>
-                <div class="font-mono font-medium text-neutral-700 dark:text-neutral-300">{{ doc.documentNumber }} A� Exp {{ doc.expiresAt }}</div>
-              </div>
-              <StatusLabel :status="doc.status" />
-            </div>
+          <h4 class="font-display text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200">Documents / Images</h4>
+          <div class="mt-2 grid grid-cols-2 gap-3">
+            <a v-if="selectedDriver.avatarUrl" :href="selectedDriver.avatarUrl" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.avatarUrl" class="h-24 w-full object-cover rounded mb-1" /><span>Profile</span></a>
+            <a v-if="selectedDriver.carImage" :href="selectedDriver.carImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.carImage" class="h-24 w-full object-cover rounded mb-1" /><span>Car</span></a>
+            <a v-if="selectedDriver.driverLicenseImage" :href="selectedDriver.driverLicenseImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.driverLicenseImage" class="h-24 w-full object-cover rounded mb-1" /><span>Driver License</span></a>
+            <a v-if="selectedDriver.libreImage" :href="selectedDriver.libreImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.libreImage" class="h-24 w-full object-cover rounded mb-1" /><span>Livre</span></a>
+            <a v-if="selectedDriver.nationalIdFrontImage" :href="selectedDriver.nationalIdFrontImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.nationalIdFrontImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Front</span></a>
+            <a v-if="selectedDriver.nationalIdBackImage" :href="selectedDriver.nationalIdBackImage" target="_blank" class="block rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><img :src="selectedDriver.nationalIdBackImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Back</span></a>
           </div>
         </div>
 
-        <div v-if="authStore.can('drivers', 'approve')" class="flex flex-wrap gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-          <button
-            type="button"
-            @click="handleVerification(selectedDriver, 'approved')"
-            class="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800"
-          >
-            {{ t('app.approve') }}
-          </button>
-          <button
-            type="button"
-            @click="handleVerification(selectedDriver, 'rejected')"
-            class="rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300"
-          >
-            {{ t('app.reject') }}
-          </button>
-          <button
-            type="button"
-            @click="handleVerification(selectedDriver, 'suspended')"
-            class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:text-white"
-          >
-            {{ t('app.suspend') }}
-          </button>
+        <div v-if="editing" class="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <h4 class="font-bold text-neutral-950 dark:text-white">Edit Driver</h4>
+          <div class="grid grid-cols-2 gap-2">
+            <input v-model="editForm.firstName" placeholder="First name" class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.lastName" placeholder="Last name" class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.phone" placeholder="+2519..." class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.email" placeholder="Email" class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.vehicleModel" placeholder="Vehicle model" class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.plateNumber" placeholder="Plate" class="rounded-lg border px-3 py-2 text-xs dark:bg-neutral-950 dark:border-neutral-700" />
+            <input v-model="editForm.drivingLicenseNumber" placeholder="License No" class="rounded-lg border px-3 py-2 text-xs col-span-2 dark:bg-neutral-950 dark:border-neutral-700" />
+          </div>
+          <div class="flex gap-2">
+            <button type="button" @click="saveEdit" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300">Save</button>
+            <button type="button" @click="editing=false" class="rounded-lg border px-4 py-2 text-xs font-bold">Cancel</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'approved')" class="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">{{ t('app.approve') }}</button>
+          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'rejected')" class="rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300">{{ t('app.reject') }}</button>
+          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'suspended')" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:text-white">{{ t('app.suspend') }}</button>
+          <button type="button" @click="startEdit(selectedDriver)" class="rounded-lg border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 dark:text-amber-300">Edit</button>
+          <button type="button" @click="deleteDriver(selectedDriver)" class="rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
         </div>
       </div>
     </SlideDrawer>
-
     <!-- Register Driver Drawer -->
     <SlideDrawer :open="createOpen" :title="t('drivers.registerDriver')" @close="createOpen = false">
       <form class="space-y-4" @submit.prevent="handleCreateDriver">

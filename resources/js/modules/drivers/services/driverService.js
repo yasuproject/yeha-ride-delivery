@@ -86,4 +86,24 @@ export const driverService = {
     driversState[idx].lastLocationAt = new Date().toISOString();
     return structuredClone(driversState[idx]);
   },
+
+  async update(id, payload) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.patch(`/drivers/${id}`, payload);
+      return data;
+    }
+    const idx = driversState.findIndex((d) => d.id === id);
+    if (idx === -1) throw { status: 404, message: 'Driver not found' };
+    driversState[idx] = { ...driversState[idx], ...payload, name: `${payload.firstName || ''} ${payload.lastName || ''}`.trim() || driversState[idx].name };
+    return structuredClone(driversState[idx]);
+  },
+
+  async remove(id) {
+    if (appEnv.apiMode === 'laravel') {
+      await httpClient.delete(`/drivers/${id}`);
+      return;
+    }
+    const idx = driversState.findIndex((d) => d.id === id);
+    if (idx !== -1) driversState.splice(idx, 1);
+  },
 };

@@ -43,6 +43,7 @@ class PublicDriverAuthController extends Controller
             'nationalIdFrontImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             'nationalIdBackImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             'city' => ['nullable', 'string', 'max:100'],
+            'password' => ['nullable', 'string', 'min:6'],
             'upload_token' => ['nullable', 'string', 'min:16', 'max:128'],
             'upload_ids' => ['nullable'], // JSON string or array
         ]);
@@ -76,6 +77,9 @@ class PublicDriverAuthController extends Controller
             'joined_at' => $existing?->joined_at ?? now()->toDateString(),
             'documents' => [],
         ];
+        if (!empty($data['password'])) {
+            $payload['password'] = Hash::make($data['password']);
+        }
 
         // Legacy direct multipart uploads (kept for backward compatibility)
         foreach ([
@@ -261,6 +265,65 @@ class PublicDriverAuthController extends Controller
             'message' => 'Login successful.',
             'driver' => $driver->toApiArray(),
         ]);
+    }
+
+    public function checkPhone(Request $request): JsonResponse
+    {
+        if ($request->has('phone')) {
+            $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        }
+        $data = $request->validate(['phone' => ['required', 'string', new EthiopianPhone]]);
+        $driver = Driver::where('phone', $data['phone'])->first();
+        return response()->json([
+            'ok' => true,
+            'registered' => (bool) $driver,
+            'hasPassword' => (bool) ($driver?->password),
+            'driver' => $driver?->toApiArray(),
+        ]);
+    }
+
+    public function login(Request $request): JsonResponse
+    {
+        if ($request->has('phone')) {
+            $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        }
+        $data = $request->validate([
+            'phone' => ['required', 'string', new EthiopianPhone],
+            'password' => ['required', 'string', 'min:6'],
+        ]);
+        $driver = Driver::where('phone', $data['phone'])->first();
+        if (!$driver) {
+            return response()->json(['ok' => false, 'message' => 'Account not found. Please register.'], 404);
+        }
+        if (!$driver->password || !Hash::check($data['password'], $driver->password)) {
+            return response()->json(['ok' => false, 'message' => 'Incorrect password.'], 422);
+        }
+        return response()->json(['ok' => true, 'message' => 'Login successful.', 'driver' => $driver->toApiArray()]);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        if ($request->has('phone')) {
+            $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        }
+        $data = $request->validate([
+            'phone' => ['required', 'string', new EthiopianPhone],
+            'code' => ['required', 'string', 'size:6'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+        ]);
+        $key = $this->otpKey($data['phone'], 'reset_password');
+        $record = Cache::get($key);
+        if (!$record || !Hash::check($data['code'], $record['hash'])) {
+            return response()->json(['ok' => false, 'message' => 'Invalid or expired OTP code.'], 422);
+        }
+        $driver = Driver::where('phone', $data['phone'])->first();
+        if (!$driver) {
+            return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
+        }
+        $driver->password = Hash::make($data['password']);
+        $driver->save();
+        Cache::forget($key);
+        return response()->json(['ok' => true, 'message' => 'Password updated successfully.', 'driver' => $driver->fresh()->toApiArray()]);
     }
 
     private function otpKey(string $phone, string $purpose): string

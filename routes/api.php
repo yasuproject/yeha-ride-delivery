@@ -23,8 +23,11 @@ Route::prefix('v1')->group(function () {
     Route::prefix('public')->group(function () {
         Route::post('drivers/register', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'register']);
         Route::post('uploads/driver-document', [\App\Http\Controllers\Api\V1\PublicDriverUploadController::class, 'store']);
+        Route::post('auth/check-phone', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'checkPhone']);
         Route::post('auth/otp/send', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'sendOtp']);
         Route::post('auth/otp/verify', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'verifyOtp']);
+        Route::post('auth/login', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'login']);
+        Route::post('auth/reset-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'resetPassword']);
     });
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -43,6 +46,8 @@ Route::prefix('v1')->group(function () {
         // Fleet & passengers
         Route::get('drivers', [DriverController::class, 'index']);
         Route::post('drivers', [DriverController::class, 'store']);
+        Route::patch('drivers/{driver}', [DriverController::class, 'update']);
+        Route::delete('drivers/{driver}', [DriverController::class, 'destroy']);
         Route::patch('drivers/{driver}/verification', [DriverController::class, 'updateVerification']);
         Route::patch('drivers/{driver}/availability', [DriverController::class, 'updateAvailability']);
 

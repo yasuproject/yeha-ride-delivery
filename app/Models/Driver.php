@@ -21,6 +21,7 @@ class Driver extends Model
         'name',
         'phone',
         'email',
+        'password',
         'avatar_url',
         'car_image',
         'driver_license_image',
