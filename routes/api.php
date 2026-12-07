@@ -20,6 +20,12 @@ Route::prefix('v1')->group(function () {
         Route::post('otp/request', [AuthController::class, 'requestOtp']);
     });
 
+    Route::prefix('public')->group(function () {
+        Route::post('drivers/register', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'register']);
+        Route::post('auth/otp/send', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'sendOtp']);
+        Route::post('auth/otp/verify', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'verifyOtp']);
+    });
+
     Route::middleware('auth:sanctum')->group(function () {
         Route::prefix('auth')->group(function () {
             Route::get('me', [AuthController::class, 'me']);
