@@ -326,6 +326,71 @@ class PublicDriverAuthController extends Controller
         return response()->json(['ok' => true, 'message' => 'Password updated successfully.', 'driver' => $driver->fresh()->toApiArray()]);
     }
 
+    public function profile(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'driver_id' => ['required', 'string'],
+            'phone' => ['required', 'string', new EthiopianPhone],
+        ]);
+        $phone = EthiopianPhone::normalize($data['phone']);
+        $driver = Driver::where('id', $data['driver_id'])->where('phone', $phone)->first();
+        if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
+        return response()->json(['ok' => true, 'driver' => $driver->toApiArray()]);
+    }
+
+    public function updateProfile(Request $request): JsonResponse
+    {
+        if ($request->has('phone')) $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        if ($request->filled('emergencyContactPhone')) $request->merge(['emergencyContactPhone' => EthiopianPhone::normalize((string) $request->input('emergencyContactPhone', ''))]);
+        if ($request->has('emergencyContactPhone') && !$request->filled('emergencyContactPhone')) $request->merge(['emergencyContactPhone' => null]);
+        $data = $request->validate([
+            'driver_id' => ['required', 'string'],
+            'phone' => ['required', 'string', new EthiopianPhone],
+            'email' => ['nullable', 'email', 'max:150'],
+            'emergencyContactName' => ['nullable', 'string', 'max:120'],
+            'emergencyContactPhone' => ['nullable', 'string', new EthiopianPhone],
+            'payoutMethod' => ['nullable', 'string', 'max:60'],
+            'payoutAccountName' => ['nullable', 'string', 'max:120'],
+            'payoutAccountNumber' => ['nullable', 'string', 'max:120'],
+            'bankName' => ['nullable', 'string', 'max:120'],
+        ]);
+        $driver = Driver::where('id', $data['driver_id'])->where('phone', $data['phone'])->first();
+        if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
+        $map = [
+            'email' => 'email',
+            'emergencyContactName' => 'emergency_contact_name',
+            'emergencyContactPhone' => 'emergency_contact_phone',
+            'payoutMethod' => 'payout_method',
+            'payoutAccountName' => 'payout_account_name',
+            'payoutAccountNumber' => 'payout_account_number',
+            'bankName' => 'bank_name',
+        ];
+        foreach ($map as $in => $col) {
+            if (array_key_exists($in, $data)) $driver->{$col} = $data[$in] === '' ? null : $data[$in];
+        }
+        $driver->save();
+        return response()->json(['ok' => true, 'message' => 'Profile updated.', 'driver' => $driver->fresh()->toApiArray()]);
+    }
+
+    public function changePassword(Request $request): JsonResponse
+    {
+        if ($request->has('phone')) $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
+        $data = $request->validate([
+            'driver_id' => ['required', 'string'],
+            'phone' => ['required', 'string', new EthiopianPhone],
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+        ]);
+        $driver = Driver::where('id', $data['driver_id'])->where('phone', $data['phone'])->first();
+        if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
+        if (!$driver->password || !Hash::check($data['current_password'], $driver->password)) {
+            return response()->json(['ok' => false, 'message' => 'Current password is incorrect.'], 422);
+        }
+        $driver->password = Hash::make($data['password']);
+        $driver->save();
+        return response()->json(['ok' => true, 'message' => 'Password changed successfully.']);
+    }
+
     private function otpKey(string $phone, string $purpose): string
     {
         return 'otp:' . $purpose . ':' . preg_replace('/\D+/', '', $phone);

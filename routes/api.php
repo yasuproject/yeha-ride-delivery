@@ -28,6 +28,9 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/otp/verify', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'verifyOtp']);
         Route::post('auth/login', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'login']);
         Route::post('auth/reset-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'resetPassword']);
+        Route::post('drivers/profile', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'profile']);
+        Route::post('drivers/profile/update', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'updateProfile']);
+        Route::post('auth/change-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'changePassword']);
     });
 
     Route::middleware('auth:sanctum')->group(function () {
