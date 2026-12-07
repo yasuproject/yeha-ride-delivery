@@ -22,6 +22,7 @@ Route::prefix('v1')->group(function () {
 
     Route::prefix('public')->group(function () {
         Route::post('drivers/register', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'register']);
+        Route::post('uploads/driver-document', [\App\Http\Controllers\Api\V1\PublicDriverUploadController::class, 'store']);
         Route::post('auth/otp/send', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'sendOtp']);
         Route::post('auth/otp/verify', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'verifyOtp']);
     });

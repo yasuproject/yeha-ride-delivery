@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
+use App\Models\DriverUpload;
 use App\Rules\EthiopianPhone;
 use App\Services\SmsEthiopiaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -35,11 +38,13 @@ class PublicDriverAuthController extends Controller
             'serviceTypes' => ['required', 'array', 'min:1'],
             'serviceTypes.*' => ['string', Rule::in(['ride', 'delivery', 'carwash'])],
             'carImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'driverLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'libreImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'nationalIdFrontImage' => ['nullable', 'file', 'image', 'max:5120'],
-            'nationalIdBackImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'driverLicenseImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+            'libreImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+            'nationalIdFrontImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+            'nationalIdBackImage' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             'city' => ['nullable', 'string', 'max:100'],
+            'upload_token' => ['nullable', 'string', 'min:16', 'max:128'],
+            'upload_ids' => ['nullable'], // JSON string or array
         ]);
 
         $existing = Driver::where('phone', $data['phone'])->first();
@@ -72,6 +77,7 @@ class PublicDriverAuthController extends Controller
             'documents' => [],
         ];
 
+        // Legacy direct multipart uploads (kept for backward compatibility)
         foreach ([
             'profileImage' => 'avatar_url',
             'carImage' => 'car_image',
@@ -84,25 +90,94 @@ class PublicDriverAuthController extends Controller
             if ($uploaded) $payload[$column] = $uploaded;
         }
 
-        if ($existing) {
-            $existing->fill($payload);
-            $existing->save();
-            $driver = $existing->fresh();
-        } else {
-            $payload['id'] = 'drv_' . Str::lower(Str::random(10));
-            $payload['rating'] = 5.0;
-            $payload['total_rides'] = 0;
-            $payload['earnings_today'] = 0;
-            $payload['wallet_balance'] = 0;
-            $payload['complaints_count'] = 0;
-            $driver = Driver::create($payload);
-        }
+        $uploadIds = $this->parseUploadIds($data['upload_ids'] ?? null);
+        $uploadToken = (string) ($data['upload_token'] ?? '');
+
+        $driver = DB::transaction(function () use ($existing, $payload, $uploadIds, $uploadToken) {
+            if ($existing) {
+                $existing->fill($payload);
+                $existing->save();
+                $driver = $existing->fresh();
+            } else {
+                $payload['id'] = 'drv_' . Str::lower(Str::random(10));
+                $payload['rating'] = 5.0;
+                $payload['total_rides'] = 0;
+                $payload['earnings_today'] = 0;
+                $payload['wallet_balance'] = 0;
+                $payload['complaints_count'] = 0;
+                $driver = Driver::create($payload);
+            }
+
+            if (!empty($uploadIds)) {
+                $this->attachUploadedFiles($driver, $uploadIds, $uploadToken);
+                $driver = $driver->fresh();
+            }
+
+            return $driver;
+        });
 
         return response()->json([
             'ok' => true,
             'message' => 'Registration submitted. Waiting for admin approval.',
             'driver' => $driver->toApiArray(),
         ], 201);
+    }
+
+    private function parseUploadIds(mixed $value): array
+    {
+        if (is_array($value)) return $value;
+        if (is_string($value) && trim($value) !== '') {
+            $decoded = json_decode($value, true);
+            if (is_array($decoded)) return $decoded;
+        }
+        return [];
+    }
+
+    private function attachUploadedFiles(Driver $driver, array $uploadIds, string $uploadToken): void
+    {
+        if ($uploadToken === '') {
+            abort(422, 'upload_token is required when upload_ids are provided.');
+        }
+
+        $map = [
+            'profileImage' => 'avatar_url',
+            'carImage' => 'car_image',
+            'driverLicenseImage' => 'driver_license_image',
+            'libreImage' => 'libre_image',
+            'nationalIdFrontImage' => 'national_id_front_image',
+            'nationalIdBackImage' => 'national_id_back_image',
+        ];
+
+        $tokenHash = hash('sha256', $uploadToken);
+        $updates = [];
+
+        foreach ($map as $category => $column) {
+            $id = $uploadIds[$category] ?? null;
+            if (!$id) continue;
+
+            $upload = DriverUpload::where('upload_uuid', $id)->lockForUpdate()->first();
+            if (!$upload) abort(422, "Uploaded file not found for {$category}.");
+            if ($upload->upload_token_hash !== $tokenHash) abort(403, 'Upload token mismatch.');
+            if ($upload->category !== $category) abort(422, 'Upload category mismatch.');
+            if ($upload->used_at !== null && $upload->used_by_driver_id !== $driver->id) abort(422, 'Upload already used.');
+            if ($upload->expires_at && $upload->expires_at->isPast()) abort(422, 'Upload expired. Please upload the file again.');
+            if (!Storage::disk($upload->disk)->exists($upload->path)) abort(422, 'Uploaded file is missing. Please upload again.');
+
+            $ext = pathinfo($upload->path, PATHINFO_EXTENSION) ?: 'bin';
+            $finalPath = 'drivers/' . $driver->id . '/' . $category . '_' . Str::lower(Str::random(8)) . '.' . $ext;
+            $contents = Storage::disk($upload->disk)->get($upload->path);
+            Storage::disk('public')->put($finalPath, $contents);
+
+            $updates[$column] = '/storage/' . ltrim($finalPath, '/');
+            $upload->used_at = now();
+            $upload->used_by_driver_id = $driver->id;
+            $upload->save();
+        }
+
+        if (!empty($updates)) {
+            $driver->fill($updates);
+            $driver->save();
+        }
     }
 
     public function sendOtp(Request $request, SmsEthiopiaService $sms): JsonResponse
@@ -134,7 +209,6 @@ class PublicDriverAuthController extends Controller
             'expiresInSeconds' => 300,
         ];
 
-        // Dev convenience only when SMS is not configured/sent.
         if (!$sent && config('app.debug')) {
             $payload['devCode'] = $otp;
         }
