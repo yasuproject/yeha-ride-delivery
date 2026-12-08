@@ -33,17 +33,11 @@ Route::prefix('v1')->group(function () {
         Route::post('drivers/profile/update', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'updateProfile']);
         Route::post('auth/change-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'changePassword']);
 
-        // Places: public read for destination suggestions, driver-token
-        // protected writes for the in-app Places management screen.
+        // Places: public read for destination suggestions. Management writes
+        // are staff-only and live in the authenticated dashboard routes.
         Route::get('places/categories', [PlaceController::class, 'categories']);
         Route::get('places', [PlaceController::class, 'index']);
         Route::get('places/{place}', [PlaceController::class, 'show']);
-
-        Route::middleware('driver.token')->group(function () {
-            Route::post('places', [PlaceController::class, 'store']);
-            Route::patch('places/{place}', [PlaceController::class, 'update']);
-            Route::delete('places/{place}', [PlaceController::class, 'destroy']);
-        });
     });
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -95,6 +89,14 @@ Route::prefix('v1')->group(function () {
         Route::get('notifications', [NotificationController::class, 'index']);
         Route::post('notifications', [NotificationController::class, 'store']);
         Route::get('notification-templates', [NotificationController::class, 'templates']);
+
+        // Destination places (managed from the operations dashboard).
+        Route::get('places/categories', [PlaceController::class, 'categories']);
+        Route::get('places', [PlaceController::class, 'index']);
+        Route::get('places/{place}', [PlaceController::class, 'show']);
+        Route::post('places', [PlaceController::class, 'store']);
+        Route::patch('places/{place}', [PlaceController::class, 'update']);
+        Route::delete('places/{place}', [PlaceController::class, 'destroy']);
 
         // RBAC, audit & settings
         Route::get('roles', [SettingController::class, 'roles']);

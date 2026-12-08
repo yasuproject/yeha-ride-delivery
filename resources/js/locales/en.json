@@ -54,7 +54,8 @@
     "rbac": "Roles & Permissions",
     "auditLogs": "Audit Logs",
     "logout": "Sign Out",
-    "switchTenant": "Active Tenant"
+    "switchTenant": "Active Tenant",
+    "places": "Places"
   },
   "auth": {
     "welcomeBack": "Sign in to your operations console",
@@ -286,5 +287,39 @@
     "secondaryColor": "Secondary Gold",
     "accentColor": "Accent Color",
     "companyName": "White-Label Company Name"
+  },
+  "places": {
+    "title": "Destination Places",
+    "subtitle": "Places shown as destination suggestions in the driver app.",
+    "addPlace": "Add place",
+    "editPlace": "Edit place",
+    "searchPlaceholder": "Search by name or Tigrinya name",
+    "allCategories": "All categories",
+    "suggested": "Suggested",
+    "hidden": "Hidden",
+    "active": "Active",
+    "inactive": "Inactive",
+    "name": "Name",
+    "nameTig": "Tigrinya name",
+    "category": "Category",
+    "subcategory": "Subcategory",
+    "latitude": "Latitude",
+    "longitude": "Longitude",
+    "coordinates": "Coordinates",
+    "showInSuggestions": "Show in destination suggestions",
+    "placeActive": "Place is active",
+    "filterAll": "All places",
+    "filterSuggested": "Suggested only",
+    "filterHidden": "Hidden only",
+    "save": "Save place",
+    "saved": "Place saved",
+    "deleted": "Place deleted",
+    "saveFailed": "Could not save the place.",
+    "deleteFailed": "Could not delete the place.",
+    "confirmDelete": "Delete this place? It will disappear from destination suggestions.",
+    "required": "Required",
+    "invalidCoordinate": "Enter a valid coordinate",
+    "total": "places",
+    "reset": "Reset"
   }
 }

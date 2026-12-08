@@ -54,7 +54,8 @@
     "rbac": "ሚናዎች እና ፈቃዶች",
     "auditLogs": "የኦዲት መዝገቦች",
     "logout": "ውጣ",
-    "switchTenant": "ንቁ ኩባንያ"
+    "switchTenant": "ንቁ ኩባንያ",
+    "places": "ቦታዎች"
   },
   "auth": {
     "welcomeBack": "ወደ ኦፕሬሽን ኮንሶል ይግቡ",
@@ -286,5 +287,39 @@
     "secondaryColor": "ሁለተኛ ወርቃማ ቀለም",
     "accentColor": "ማድመቂያ ቀለም",
     "companyName": "የኩባንያ ስም"
+  },
+  "places": {
+    "title": "የመዳረሻ ቦታዎች",
+    "subtitle": "በሹፌር መተግበሪያ ውስጥ እንደ መዳረሻ ምክር የሚታዩ ቦታዎች።",
+    "addPlace": "ቦታ ጨምር",
+    "editPlace": "ቦታ አርትዕ",
+    "searchPlaceholder": "በስም ወይም በትግርኛ ስም ይፈልጉ",
+    "allCategories": "ሁሉም ምድቦች",
+    "suggested": "የተመከረ",
+    "hidden": "ተደብቋል",
+    "active": "ንቁ",
+    "inactive": "ቦዘነ",
+    "name": "ስም",
+    "nameTig": "የትግርኛ ስም",
+    "category": "ምድብ",
+    "subcategory": "ንዑስ ምድብ",
+    "latitude": "ኬክሮስ",
+    "longitude": "ኬንትሮስ",
+    "coordinates": "መጋጠሚያዎች",
+    "showInSuggestions": "በመዳረሻ ምክሮች አሳይ",
+    "placeActive": "ቦታው ንቁ ነው",
+    "filterAll": "ሁሉም ቦታዎች",
+    "filterSuggested": "የተመከሩ ብቻ",
+    "filterHidden": "የተደበቁ ብቻ",
+    "save": "ቦታ አስቀምጥ",
+    "saved": "ቦታ ተቀምጧል",
+    "deleted": "ቦታ ተሰርዟል",
+    "saveFailed": "ቦታውን ማስቀመጥ አልተቻለም።",
+    "deleteFailed": "ቦታውን መሰረዝ አልተቻለም።",
+    "confirmDelete": "ይህን ቦታ ይሰርዙ? ከመዳረሻ ምክሮች ይወገዳል።",
+    "required": "ያስፈልጋል",
+    "invalidCoordinate": "ትክክለኛ መጋጠሚያ ያስገቡ",
+    "total": "ቦታዎች",
+    "reset": "እንደገና አስጀምር"
   }
 }

@@ -14,6 +14,7 @@ import {
   LifeBuoy,
   LogOut,
   MapPin,
+  MapPinned,
   Menu,
   Moon,
   Package,
@@ -50,6 +51,7 @@ const allNavItems = [
   { to: '/dispatcher', labelKey: 'nav.dispatch', module: 'dispatch', icon: MapPin },
   { to: '/call-center', labelKey: 'nav.callCenter', module: 'call_center', icon: Headphones },
   { to: '/drivers', labelKey: 'nav.drivers', module: 'drivers', icon: Car },
+  { to: '/places', labelKey: 'nav.places', module: null, icon: MapPinned },
   { to: '/passengers', labelKey: 'nav.passengers', module: 'passengers', icon: Users },
   { to: '/rides', labelKey: 'nav.rides', module: 'rides', icon: RouteIcon },
   { to: '/deliveries', labelKey: 'nav.deliveries', module: 'deliveries', icon: Package, requiresDeliveryModule: true },
@@ -62,7 +64,7 @@ const allNavItems = [
 
 const visibleNavItems = computed(() =>
   allNavItems.filter((item) => {
-    if (!authStore.can(item.module, 'view')) return false;
+    if (item.module && !authStore.can(item.module, 'view')) return false;
     if (item.requiresDeliveryModule && !tenantStore.modules.delivery) return false;
     return true;
   })

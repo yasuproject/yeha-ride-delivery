@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Driver;
 use App\Models\Place;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class PlaceApiTest extends TestCase
@@ -90,9 +92,9 @@ class PlaceApiTest extends TestCase
             ->assertJsonPath('data.0.name', 'Visible place');
     }
 
-    public function test_place_management_requires_a_driver_token(): void
+    public function test_place_write_routes_require_authentication(): void
     {
-        $this->postJson('/api/v1/public/places', [
+        $this->postJson('/api/v1/places', [
             'name' => 'Unauthorized place',
             'category' => 'shop',
             'latitude' => 13.49,
@@ -100,21 +102,26 @@ class PlaceApiTest extends TestCase
         ])->assertStatus(401);
     }
 
-    public function test_a_driver_can_create_update_and_delete_a_place(): void
+    public function test_a_staff_user_can_create_update_and_delete_a_place(): void
     {
-        $this->driver();
+        Sanctum::actingAs(User::create([
+            'id' => 'usr_places_mgr',
+            'name' => 'Places Manager',
+            'email' => 'places-manager@example.test',
+            'role' => 'company_admin',
+            'password' => bcrypt('secret-password'),
+        ]));
 
-        $create = $this->withHeader('Authorization', 'Bearer places-test-token')
-            ->postJson('/api/v1/public/places', [
-                'name' => 'New Place',
-                'name_tig' => 'ሓድሽ ቦታ',
-                'category' => 'shop',
-                'subcategory' => 'retail',
-                'latitude' => 13.4967,
-                'longitude' => 39.4753,
-                'is_suggested' => true,
-                'is_active' => true,
-            ])
+        $create = $this->postJson('/api/v1/places', [
+            'name' => 'New Place',
+            'name_tig' => 'ሓድሽ ቦታ',
+            'category' => 'shop',
+            'subcategory' => 'retail',
+            'latitude' => 13.4967,
+            'longitude' => 39.4753,
+            'is_suggested' => true,
+            'is_active' => true,
+        ])
             ->assertCreated()
             ->assertJsonPath('data.name', 'New Place')
             ->assertJsonPath('data.isSuggested', true);
@@ -122,17 +129,15 @@ class PlaceApiTest extends TestCase
         $id = $create->json('data.id');
         $this->assertNotEmpty($id);
 
-        $this->withHeader('Authorization', 'Bearer places-test-token')
-            ->patchJson('/api/v1/public/places/' . $id, [
-                'name' => 'Renamed Place',
-                'is_suggested' => false,
-            ])
+        $this->patchJson('/api/v1/places/' . $id, [
+            'name' => 'Renamed Place',
+            'is_suggested' => false,
+        ])
             ->assertOk()
             ->assertJsonPath('data.name', 'Renamed Place')
             ->assertJsonPath('data.isSuggested', false);
 
-        $this->withHeader('Authorization', 'Bearer places-test-token')
-            ->deleteJson('/api/v1/public/places/' . $id)
+        $this->deleteJson('/api/v1/places/' . $id)
             ->assertOk();
 
         $this->assertDatabaseMissing('places', ['id' => $id]);
@@ -140,16 +145,70 @@ class PlaceApiTest extends TestCase
 
     public function test_place_validation_rejects_invalid_coordinates(): void
     {
-        $this->driver();
+        Sanctum::actingAs(User::create([
+            'id' => 'usr_places_val',
+            'name' => 'Places Validator',
+            'email' => 'places-validator@example.test',
+            'role' => 'company_admin',
+            'password' => bcrypt('secret-password'),
+        ]));
 
-        $this->withHeader('Authorization', 'Bearer places-test-token')
-            ->postJson('/api/v1/public/places', [
-                'name' => 'Bad coordinates',
-                'category' => 'shop',
-                'latitude' => 120,
-                'longitude' => 39.47,
-            ])
+        $this->postJson('/api/v1/places', [
+            'name' => 'Bad coordinates',
+            'category' => 'shop',
+            'latitude' => 120,
+            'longitude' => 39.47,
+        ])
             ->assertStatus(422)
             ->assertJsonValidationErrors('latitude');
+    }
+
+    public function test_dashboard_place_management_requires_a_staff_session(): void
+    {
+        $this->getJson('/api/v1/places')->assertStatus(401);
+
+        $this->postJson('/api/v1/places', [
+            'name' => 'Staff only place',
+            'category' => 'shop',
+            'latitude' => 13.49,
+            'longitude' => 39.47,
+        ])->assertStatus(401);
+    }
+
+    public function test_staff_can_manage_places_from_the_dashboard(): void
+    {
+        Sanctum::actingAs(User::create([
+            'id' => 'usr_places_test',
+            'name' => 'Places Admin',
+            'email' => 'places-admin@example.test',
+            'role' => 'company_admin',
+            'password' => bcrypt('secret-password'),
+        ]));
+
+        $create = $this->postJson('/api/v1/places', [
+            'name' => 'Dashboard Place',
+            'name_tig' => 'ዳሽቦርድ ቦታ',
+            'category' => 'shop',
+            'subcategory' => 'retail',
+            'latitude' => 13.4967,
+            'longitude' => 39.4753,
+            'is_suggested' => true,
+            'is_active' => true,
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.name', 'Dashboard Place');
+
+        $id = $create->json('data.id');
+
+        $this->patchJson('/api/v1/places/' . $id, [
+            'is_suggested' => false,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.isSuggested', false);
+
+        $this->deleteJson('/api/v1/places/' . $id)
+            ->assertOk();
+
+        $this->assertDatabaseMissing('places', ['id' => $id]);
     }
 }

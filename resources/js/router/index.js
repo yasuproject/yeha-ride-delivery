@@ -9,6 +9,7 @@ const routes = [
   { path: '/dispatcher', name: 'dispatcher', component: () => import('@/modules/dispatch/pages/DispatcherView.vue'), meta: { layout: 'dashboard', module: 'dispatch' } },
   { path: '/call-center', name: 'call-center', component: () => import('@/modules/call-center/pages/CallCenterView.vue'), meta: { layout: 'dashboard', module: 'call_center' } },
   { path: '/drivers', name: 'drivers', component: () => import('@/modules/drivers/pages/DriversView.vue'), meta: { layout: 'dashboard', module: 'drivers' } },
+  { path: '/places', name: 'places', component: () => import('@/modules/places/pages/PlacesView.vue'), meta: { layout: 'dashboard' } },
   { path: '/passengers', name: 'passengers', component: () => import('@/modules/passengers/pages/PassengersView.vue'), meta: { layout: 'dashboard', module: 'passengers' } },
   { path: '/rides', name: 'rides', component: () => import('@/modules/rides/pages/RidesView.vue'), meta: { layout: 'dashboard', module: 'rides' } },
   { path: '/deliveries', name: 'deliveries', component: () => import('@/modules/deliveries/pages/DeliveriesView.vue'), meta: { layout: 'dashboard', module: 'deliveries' } },

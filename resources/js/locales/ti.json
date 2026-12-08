@@ -54,7 +54,8 @@
     "rbac": "ግደታትን ፍቓዳትን",
     "auditLogs": "መዝገብ ኦዲት",
     "logout": "ውጻእ",
-    "switchTenant": "ንጡፍ ትካል"
+    "switchTenant": "ንጡፍ ትካል",
+    "places": "ቦታታት"
   },
   "auth": {
     "welcomeBack": "ናብ ናይ ስራሕ ኮንሶል እተው",
@@ -286,5 +287,39 @@
     "secondaryColor": "ካልኣይ ወርቃዊ ሕብሪ",
     "accentColor": "መድመቒ ሕብሪ",
     "companyName": "ሽም ትካል"
+  },
+  "places": {
+    "title": "መዓርፎ ቦታታት",
+    "subtitle": "ኣብ መተግበሪያ መንደርቲ ከም መዓርፎ ምኽሪ ዝርአዩ ቦታታት።",
+    "addPlace": "ቦታ ወስኽ",
+    "editPlace": "ቦታ ኣርትዕ",
+    "searchPlaceholder": "ብስም ወይ ብትግርኛ ስም ድለ",
+    "allCategories": "ኩሎም ምድባት",
+    "suggested": "ዝተመከረ",
+    "hidden": "ተሓቢኡ",
+    "active": "ንጡፍ",
+    "inactive": "ዘይንጡፍ",
+    "name": "ስም",
+    "nameTig": "ስም ትግርኛ",
+    "category": "ምድብ",
+    "subcategory": "ንኡስ ምድብ",
+    "latitude": "ላቲቲዩድ",
+    "longitude": "ሎንጊቲዩድ",
+    "coordinates": "መጋጠሚያታት",
+    "showInSuggestions": "ኣብ መዓርፎ ምኽሪ ኣርእ",
+    "placeActive": "ቦታ ንጡፍ እዩ",
+    "filterAll": "ኩሎም ቦታታት",
+    "filterSuggested": "ዝተመከሩ ጥራይ",
+    "filterHidden": "ዝተሓብኡ ጥራይ",
+    "save": "ቦታ ኣቐምጥ",
+    "saved": "ቦታ ተቐሚጡ",
+    "deleted": "ቦታ ተሰሪዙ",
+    "saveFailed": "ነቲ ቦታ ከቐምጥ ኣይተኻእለን።",
+    "deleteFailed": "ነቲ ቦታ ክስረዝ ኣይተኻእለን።",
+    "confirmDelete": "ነዚ ቦታ ደምስሶ? ካብ መዓርፎ ምኽሪ ይወገድ።",
+    "required": "ኣድላዪ",
+    "invalidCoordinate": "ቅኑዕ መጋጠሚያ ኣእቱ",
+    "total": "ቦታታት",
+    "reset": "እንደገና ጀምር"
   }
 }
