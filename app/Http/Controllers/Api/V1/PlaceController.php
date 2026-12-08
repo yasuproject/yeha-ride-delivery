@@ -110,7 +110,7 @@ class PlaceController extends Controller
             'subcategory' => $this->nullableString($data['subcategory'] ?? null),
             'latitude' => (float) $data['latitude'],
             'longitude' => (float) $data['longitude'],
-            'is_suggested' => (bool) ($data['is_suggested'] ?? true),
+            'is_suggested' => (bool) ($data['is_suggested'] ?? false),
             'is_active' => (bool) ($data['is_active'] ?? true),
         ]);
 

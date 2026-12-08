@@ -45,7 +45,7 @@ class PlaceSeeder extends Seeder
                     'subcategory' => $this->nullable($row['subcategory'] ?? null),
                     'latitude' => (float) $row['latitude'],
                     'longitude' => (float) $row['longitude'],
-                    'is_suggested' => true,
+                    'is_suggested' => false,
                     'is_active' => true,
                     'created_at' => $now,
                     'updated_at' => $now,

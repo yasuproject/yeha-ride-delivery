@@ -43,7 +43,7 @@ function emptyForm() {
     subcategory: '',
     latitude: '13.496700',
     longitude: '39.475300',
-    isSuggested: true,
+    isSuggested: false,
     isActive: true,
   };
 }
