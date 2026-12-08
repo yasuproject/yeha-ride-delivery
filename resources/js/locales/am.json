@@ -320,6 +320,7 @@
     "required": "ያስፈልጋል",
     "invalidCoordinate": "ትክክለኛ መጋጠሚያ ያስገቡ",
     "total": "ቦታዎች",
-    "reset": "እንደገና አስጀምር"
+    "reset": "እንደገና አስጀምር",
+    "unsuggested": "ያልተመከረ"
   }
 }

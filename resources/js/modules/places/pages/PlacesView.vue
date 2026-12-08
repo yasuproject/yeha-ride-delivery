@@ -4,12 +4,6 @@ import { useI18n } from 'vue-i18n';
 import {
   ChevronLeft,
   ChevronRight,
-  EyeOff,
-  Loader2,
-  MapPinned,
-  Pencil,
-  Plus,
-  Search,
   Star,
   Trash2,
 } from 'lucide-vue-next';
@@ -28,7 +22,6 @@ const error = ref(null);
 
 const query = ref('');
 const category = ref('');
-const suggestionFilter = ref('all');
 const page = ref(1);
 const perPage = 30;
 
@@ -55,12 +48,6 @@ function emptyForm() {
   };
 }
 
-const suggestedParam = computed(() => {
-  if (suggestionFilter.value === 'suggested') return '1';
-  if (suggestionFilter.value === 'hidden') return '0';
-  return null;
-});
-
 const rangeLabel = computed(() => {
   if (meta.value.total === 0) return '0';
   const start = (meta.value.page - 1) * meta.value.perPage + 1;
@@ -79,7 +66,6 @@ async function loadPlaces() {
     };
     if (query.value.trim()) params.q = query.value.trim();
     if (category.value) params.category = category.value;
-    if (suggestedParam.value !== null) params.suggested = suggestedParam.value;
 
     const result = await placeService.list(params);
     if (id !== requestId) return;
@@ -112,7 +98,6 @@ function scheduleSearch() {
 function resetFilters() {
   query.value = '';
   category.value = '';
-  suggestionFilter.value = 'all';
   page.value = 1;
   loadPlaces();
 }
@@ -204,19 +189,27 @@ async function save() {
   }
 }
 
-async function remove(place) {
-  if (!window.confirm(t('places.confirmDelete'))) return;
+async function toggleSuggestion(place) {
+  const next = !place.isSuggested;
   try {
-    await placeService.remove(place.id);
-    toastStore.push({ title: t('places.deleted'), variant: 'success' });
-    if (places.value.length === 1 && page.value > 1) page.value -= 1;
-    await Promise.all([loadPlaces(), loadCategories()]);
+    const updated = await placeService.update(place.id, { is_suggested: next });
+    const idx = places.value.findIndex((p) => p.id === place.id);
+    if (idx !== -1) {
+      places.value[idx] = { ...places.value[idx], ...updated };
+    }
+    toastStore.push({
+      title: next ? t('places.suggested') : t('places.unsuggested'),
+      variant: 'success',
+    });
   } catch (err) {
-    toastStore.push({ title: err.message || t('places.deleteFailed'), variant: 'error' });
+    toastStore.push({
+      title: err.message || t('places.saveFailed'),
+      variant: 'error',
+    });
   }
 }
 
-watch([category, suggestionFilter], () => {
+watch(category, () => {
   page.value = 1;
   loadPlaces();
 });
@@ -277,14 +270,6 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
           {{ item.key.replaceAll('_', ' ') }} ({{ item.count }})
         </option>
       </select>
-      <select
-        v-model="suggestionFilter"
-        class="rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950 focus:border-amber-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-      >
-        <option value="all">{{ t('places.filterAll') }}</option>
-        <option value="suggested">{{ t('places.filterSuggested') }}</option>
-        <option value="hidden">{{ t('places.filterHidden') }}</option>
-      </select>
       <button
         type="button"
         class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
@@ -341,7 +326,6 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
               <th class="px-5 py-3">{{ t('places.category') }}</th>
               <th class="px-5 py-3 whitespace-nowrap">{{ t('places.coordinates') }}</th>
               <th class="px-5 py-3">{{ t('places.suggested') }}</th>
-              <th class="px-5 py-3">{{ t('places.active') }}</th>
               <th class="px-5 py-3 text-right">{{ t('app.actions') }}</th>
             </tr>
           </thead>
@@ -372,32 +356,17 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
                 {{ Number(place.latitude).toFixed(5) }}, {{ Number(place.longitude).toFixed(5) }}
               </td>
               <td class="px-5 py-3 align-middle">
-                <span
-                  v-if="place.isSuggested"
-                  class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  :class="place.isSuggested ? 'text-amber-600 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'"
+                  :title="place.isSuggested ? t('places.suggested') : t('places.unsuggested')"
+                  @click="toggleSuggestion(place)"
                 >
-                  <Star class="h-3 w-3" />
-                  {{ t('places.suggested') }}
-                </span>
-                <span
-                  v-else
-                  class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  <EyeOff class="h-3 w-3" />
-                  {{ t('places.hidden') }}
-                </span>
-              </td>
-              <td class="px-5 py-3 align-middle">
-                <span
-                  class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                  :class="
-                    place.isActive
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300'
-                      : 'bg-red-100 text-red-700 dark:bg-red-400/15 dark:text-red-300'
-                  "
-                >
-                  {{ place.isActive ? t('places.active') : t('places.inactive') }}
-                </span>
+                  <Star class="h-4 w-4" :class="place.isSuggested ? 'fill-current' : ''" />
+                  <span v-if="!place.isSuggested">{{ t('places.unsuggested') }}</span>
+                  <span v-else>{{ t('places.suggested') }}</span>
+                </button>
               </td>
               <td class="px-5 py-3 align-middle">
                 <div class="flex items-center justify-end gap-1">
@@ -547,13 +516,6 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
             {{ t('places.showInSuggestions') }}
           </span>
           <input v-model="form.isSuggested" type="checkbox" class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <label class="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2.5 dark:border-neutral-800">
-          <span class="text-xs font-semibold text-neutral-800 dark:text-neutral-100">
-            {{ t('places.placeActive') }}
-          </span>
-          <input v-model="form.isActive" type="checkbox" class="h-4 w-4 accent-emerald-500" />
         </label>
 
         <p v-if="formError" class="rounded-lg bg-red-50 px-3 py-2 text-[11px] font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">

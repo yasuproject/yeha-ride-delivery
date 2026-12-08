@@ -320,6 +320,7 @@
     "required": "Required",
     "invalidCoordinate": "Enter a valid coordinate",
     "total": "places",
-    "reset": "Reset"
+    "reset": "Reset",
+    "unsuggested": "Not suggested"
   }
 }

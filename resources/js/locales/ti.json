@@ -320,6 +320,7 @@
     "required": "ኣድላዪ",
     "invalidCoordinate": "ቅኑዕ መጋጠሚያ ኣእቱ",
     "total": "ቦታታት",
-    "reset": "እንደገና ጀምር"
+    "reset": "እንደገና ጀምር",
+    "unsuggested": "ዘይተመከረ"
   }
 }
