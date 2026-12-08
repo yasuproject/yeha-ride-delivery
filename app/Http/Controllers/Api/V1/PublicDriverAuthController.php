@@ -124,6 +124,9 @@ class PublicDriverAuthController extends Controller
             'ok' => true,
             'message' => 'Registration submitted. Waiting for admin approval.',
             'driver' => $driver->toApiArray(),
+            // Pending drivers still need a token so the app can poll their own
+            // verification status without falling back to phone matching.
+            'token' => $this->issueToken($driver),
         ], 201);
     }
 
@@ -263,6 +266,7 @@ class PublicDriverAuthController extends Controller
             'ok' => true,
             'registered' => true,
             'message' => 'Login successful.',
+            'token' => $this->issueToken($driver),
             'driver' => $driver->toApiArray(),
         ]);
     }
@@ -298,7 +302,12 @@ class PublicDriverAuthController extends Controller
         if (!$driver->password || !Hash::check($data['password'], $driver->password)) {
             return response()->json(['ok' => false, 'message' => 'Incorrect password.'], 422);
         }
-        return response()->json(['ok' => true, 'message' => 'Login successful.', 'driver' => $driver->toApiArray()]);
+        return response()->json([
+            'ok' => true,
+            'message' => 'Login successful.',
+            'token' => $this->issueToken($driver),
+            'driver' => $driver->toApiArray(),
+        ]);
     }
 
     public function resetPassword(Request $request): JsonResponse
@@ -333,11 +342,16 @@ class PublicDriverAuthController extends Controller
             'phone' => ['required', 'string', new EthiopianPhone],
         ]);
         $phone = EthiopianPhone::normalize($data['phone']);
-        $driver = Driver::where('id', $data['driver_id'])->where('phone', $phone)->first();
+        $driver = $this->authorizeDriver($request, $data['driver_id'], $phone);
         if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
         return response()->json(['ok' => true, 'driver' => $driver->toApiArray()]);
     }
 
+    /**
+     * Updates the driver-controlled parts of a profile. Name, phone, email and
+     * city are intentionally owned by operations staff, so the app only sends
+     * the emergency-contact block (name + phone + relationship).
+     */
     public function updateProfile(Request $request): JsonResponse
     {
         if ($request->has('phone')) $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
@@ -346,24 +360,16 @@ class PublicDriverAuthController extends Controller
         $data = $request->validate([
             'driver_id' => ['required', 'string'],
             'phone' => ['required', 'string', new EthiopianPhone],
-            'email' => ['nullable', 'email', 'max:150'],
             'emergencyContactName' => ['nullable', 'string', 'max:120'],
             'emergencyContactPhone' => ['nullable', 'string', new EthiopianPhone],
-            'payoutMethod' => ['nullable', 'string', 'max:60'],
-            'payoutAccountName' => ['nullable', 'string', 'max:120'],
-            'payoutAccountNumber' => ['nullable', 'string', 'max:120'],
-            'bankName' => ['nullable', 'string', 'max:120'],
+            'emergencyContactRelation' => ['nullable', 'string', 'max:60'],
         ]);
-        $driver = Driver::where('id', $data['driver_id'])->where('phone', $data['phone'])->first();
+        $driver = $this->authorizeDriver($request, $data['driver_id'], $data['phone']);
         if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
         $map = [
-            'email' => 'email',
             'emergencyContactName' => 'emergency_contact_name',
             'emergencyContactPhone' => 'emergency_contact_phone',
-            'payoutMethod' => 'payout_method',
-            'payoutAccountName' => 'payout_account_name',
-            'payoutAccountNumber' => 'payout_account_number',
-            'bankName' => 'bank_name',
+            'emergencyContactRelation' => 'emergency_contact_relation',
         ];
         foreach ($map as $in => $col) {
             if (array_key_exists($in, $data)) $driver->{$col} = $data[$in] === '' ? null : $data[$in];
@@ -381,7 +387,7 @@ class PublicDriverAuthController extends Controller
             'current_password' => ['required', 'string'],
             'password' => ['required', 'string', 'min:6', 'confirmed'],
         ]);
-        $driver = Driver::where('id', $data['driver_id'])->where('phone', $data['phone'])->first();
+        $driver = $this->authorizeDriver($request, $data['driver_id'], $data['phone']);
         if (!$driver) return response()->json(['ok' => false, 'message' => 'Account not found.'], 404);
         if (!$driver->password || !Hash::check($data['current_password'], $driver->password)) {
             return response()->json(['ok' => false, 'message' => 'Current password is incorrect.'], 422);
@@ -389,6 +395,36 @@ class PublicDriverAuthController extends Controller
         $driver->password = Hash::make($data['password']);
         $driver->save();
         return response()->json(['ok' => true, 'message' => 'Password changed successfully.']);
+    }
+
+    /**
+     * Issues a per-driver API token. Only the hash is stored, so a database
+     * leak does not expose usable bearer tokens.
+     */
+    private function issueToken(Driver $driver): string
+    {
+        $token = Str::random(64);
+        $driver->api_token_hash = hash('sha256', $token);
+        $driver->save();
+
+        return $token;
+    }
+
+    /**
+     * Authorizes a driver-scoped request. New sessions send a bearer token; the
+     * id + phone pair remains a backward-compatible fallback for older builds.
+     */
+    private function authorizeDriver(Request $request, string $driverId, string $phone): ?Driver
+    {
+        $token = $request->bearerToken();
+        if ($token !== null && $token !== '') {
+            $driver = Driver::where('id', $driverId)->first();
+            if (! $driver || ! $driver->api_token_hash) return null;
+
+            return hash_equals($driver->api_token_hash, hash('sha256', $token)) ? $driver : null;
+        }
+
+        return Driver::where('id', $driverId)->where('phone', $phone)->first();
     }
 
     private function otpKey(string $phone, string $purpose): string

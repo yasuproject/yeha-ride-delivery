@@ -14,6 +14,7 @@ class DatabaseSeeder extends Seeder
 
         foreach ([
             'personal_access_tokens',
+            'places',
             'ticket_notes',
             'support_tickets',
             'notification_campaigns',
@@ -46,6 +47,7 @@ class DatabaseSeeder extends Seeder
             SupportSeeder::class,
             NotificationSeeder::class,
             AuditLogSeeder::class,
+            PlaceSeeder::class,
         ]);
     }
 }

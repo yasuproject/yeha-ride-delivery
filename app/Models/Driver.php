@@ -22,9 +22,11 @@ class Driver extends Model
         'phone',
         'email',
         'password',
+        'api_token_hash',
         'avatar_url',
         'emergency_contact_name',
         'emergency_contact_phone',
+        'emergency_contact_relation',
         'car_image',
         'driver_license_image',
         'libre_image',
@@ -44,10 +46,6 @@ class Driver extends Model
         'total_rides',
         'earnings_today',
         'wallet_balance',
-        'payout_method',
-        'payout_account_name',
-        'payout_account_number',
-        'bank_name',
         'complaints_count',
         'joined_at',
         'documents',
@@ -65,7 +63,7 @@ class Driver extends Model
         'complaints_count' => 'integer',
     ];
 
-    protected $hidden = ['created_at', 'updated_at', 'password'];
+    protected $hidden = ['created_at', 'updated_at', 'password', 'api_token_hash'];
 
     public function company(): BelongsTo
     {

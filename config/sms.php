@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 return [
     'provider' => env('SMS_PROVIDER', 'sms_ethiopia'),
