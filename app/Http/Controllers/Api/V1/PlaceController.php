@@ -24,6 +24,10 @@ class PlaceController extends Controller
             'subcategory' => ['nullable', 'string', 'max:80'],
             'suggested' => ['nullable', 'boolean'],
             'active' => ['nullable', 'boolean'],
+            'lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'near' => ['nullable', 'boolean'],
+            'radius_km' => ['nullable', 'numeric', 'min:0.1', 'max:500'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -49,9 +53,37 @@ class PlaceController extends Controller
                     $query->where('is_active', true);
                 }
             })
-            ->when(array_key_exists('active', $data) && $data['active'] !== null, fn ($query) => $query->where('is_active', (bool) $data['active']))
-            ->orderByDesc('is_suggested')
-            ->orderBy('name');
+            ->when(array_key_exists('active', $data) && $data['active'] !== null, fn ($query) => $query->where('is_active', (bool) $data['active']));
+
+        $lat = isset($data['lat']) ? (float) $data['lat'] : null;
+        $lng = isset($data['lng']) ? (float) $data['lng'] : null;
+        $byDistance = $lat !== null && $lng !== null && ! empty($data['near']);
+
+        if ($byDistance) {
+            if (isset($data['radius_km'])) {
+                // Coarse bounding box first so the database never has to scan
+                // the whole table for a nearby lookup.
+                $radius = (float) $data['radius_km'];
+                $latDelta = $radius / 111.0;
+                $cos = cos(deg2rad($lat));
+                $lngDelta = $cos > 0.00001 ? $radius / (111.0 * $cos) : 180.0;
+                $query->whereBetween('latitude', [$lat - $latDelta, $lat + $latDelta])
+                    ->whereBetween('longitude', [$lng - $lngDelta, $lng + $lngDelta]);
+            }
+
+            // Planar squared distance is accurate enough to rank places within
+            // a city and works on both SQLite and MySQL without requiring the
+            // optional math extension for trigonometry functions.
+            $query->select('places.*')
+                ->selectRaw(
+                    '((latitude - ?) * (latitude - ?) + (longitude - ?) * (longitude - ?)) as distance_score',
+                    [$lat, $lat, $lng, $lng],
+                )
+                ->orderBy('distance_score');
+        } else {
+            $query->orderByDesc('is_suggested')
+                ->orderBy('name');
+        }
 
         $places = $query->paginate($data['per_page'] ?? 30);
 

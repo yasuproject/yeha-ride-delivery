@@ -64,6 +64,23 @@ class PlaceApiTest extends TestCase
             ->assertJsonPath('meta.total', 1);
     }
 
+    public function test_nearest_places_are_ordered_by_distance(): void
+    {
+        $this->place(['name' => 'Far place', 'latitude' => 13.60, 'longitude' => 39.60]);
+        $this->place(['name' => 'Middle place', 'latitude' => 13.55, 'longitude' => 39.55]);
+        $this->place(['name' => 'Near place', 'latitude' => 13.4968, 'longitude' => 39.4754]);
+
+        $this->getJson('/api/v1/public/places?near=1&lat=13.4967&lng=39.4753&per_page=2')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Near place')
+            ->assertJsonPath('data.1.name', 'Middle place');
+
+        $this->getJson('/api/v1/public/places?near=1&lat=13.4967&lng=39.4753&radius_km=2')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.name', 'Near place');
+    }
+
     public function test_place_categories_are_aggregated(): void
     {
         $this->place(['category' => 'hotel']);
