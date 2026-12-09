@@ -40,6 +40,12 @@ Route::prefix('v1')->group(function () {
         Route::get('places/{place}', [PlaceController::class, 'show']);
     });
 
+    // Same public place reads on the main API prefix so the driver app can use
+    // /api/v1/places without an auth token. Must stay outside auth:sanctum.
+    Route::get('places/categories', [PlaceController::class, 'categories']);
+    Route::get('places', [PlaceController::class, 'index']);
+    Route::get('places/{place}', [PlaceController::class, 'show']);
+
     Route::middleware('auth:sanctum')->group(function () {
         Route::prefix('auth')->group(function () {
             Route::get('me', [AuthController::class, 'me']);
@@ -91,9 +97,6 @@ Route::prefix('v1')->group(function () {
         Route::get('notification-templates', [NotificationController::class, 'templates']);
 
         // Destination places (managed from the operations dashboard).
-        Route::get('places/categories', [PlaceController::class, 'categories']);
-        Route::get('places', [PlaceController::class, 'index']);
-        Route::get('places/{place}', [PlaceController::class, 'show']);
         Route::post('places', [PlaceController::class, 'store']);
         Route::patch('places/{place}', [PlaceController::class, 'update']);
         Route::delete('places/{place}', [PlaceController::class, 'destroy']);
