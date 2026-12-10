@@ -52,7 +52,7 @@ class FareApiTest extends TestCase
 
     public function test_only_authenticated_staff_can_change_fares(): void
     {
-        $payload = ['baseFare' => 150];
+        $payload = ['baseFare' => 150, 'commissionPercent' => 12];
 
         $this->patchJson('/api/v1/fares/ride_standard', $payload)->assertStatus(401);
 
@@ -66,8 +66,10 @@ class FareApiTest extends TestCase
 
         $this->patchJson('/api/v1/fares/ride_standard', $payload)
             ->assertOk()
-            ->assertJsonPath('data.baseFare', 150);
+            ->assertJsonPath('data.baseFare', 150)
+            ->assertJsonPath('data.commissionPercent', 12);
 
         $this->assertSame(150.0, FareSetting::where('category', 'ride_standard')->first()->base_fare);
+        $this->assertSame(12.0, FareSetting::where('category', 'ride_standard')->first()->commission_percent);
     }
 }

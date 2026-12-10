@@ -143,7 +143,20 @@ async function saveBranding() {
 
 async function savePricing() {
   try {
-    await tenantStore.updateFareConfig(fareForm.value);
+    const saved = await tenantStore.updateFareConfig(fareForm.value);
+    fareForm.value = {
+      ...fareForm.value,
+      category: saved.category,
+      label: saved.label,
+      currency: saved.currency,
+      baseFare: saved.baseFare,
+      perKm: saved.perKm,
+      perMinute: saved.perMinute,
+      minimumFare: saved.minimumFare,
+      commissionPercent: saved.commissionPercent,
+    };
+    await tenantStore.fetchFareConfig();
+    syncForms();
     settingsService.recordAudit({
       companyId: tenantStore.activeCompanyId,
       actorName: authStore.user?.name || 'Admin',
@@ -188,6 +201,12 @@ watch(() => tenantStore.activeCompanyId, () => {
   syncForms();
   void loadSecurityData();
 });
+
+watch(
+  () => tenantStore.fareConfig,
+  () => syncForms(),
+  { deep: true },
+);
 </script>
 
 <template>
