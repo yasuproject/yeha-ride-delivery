@@ -39,7 +39,7 @@ export const useTenantStore = defineStore('tenant', () => {
 
   async function fetchFareConfig() {
     if (appEnv.apiMode !== 'laravel') return;
-    const { data } = await httpClient.get('/fares');
+    const { data } = await httpClient.get('/public/fares');
     const settings = data.data || [];
     const fareSetting =
       settings.find((item) => item.category === 'ride_standard') ||
