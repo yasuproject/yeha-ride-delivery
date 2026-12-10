@@ -142,17 +142,25 @@ async function saveBranding() {
 }
 
 async function savePricing() {
-  await tenantStore.updateFareConfig(fareForm.value);
-  settingsService.recordAudit({
-    companyId: tenantStore.activeCompanyId,
-    actorName: authStore.user?.name || 'Admin',
-    actorRole: authStore.user?.role || 'company_admin',
-    action: 'settings.fare_updated',
-    resource: 'Fare Configuration',
-    details: `Base ${fareForm.value.baseFare}, PerKm ${fareForm.value.perKm}, Commission ${fareForm.value.commissionPercent}%`,
-  });
-  await loadSecurityData();
-  toastStore.push({ title: t('settings.pricing'), description: t('app.save'), variant: 'success' });
+  try {
+    await tenantStore.updateFareConfig(fareForm.value);
+    settingsService.recordAudit({
+      companyId: tenantStore.activeCompanyId,
+      actorName: authStore.user?.name || 'Admin',
+      actorRole: authStore.user?.role || 'company_admin',
+      action: 'settings.fare_updated',
+      resource: 'Fare Configuration',
+      details: `Base ${fareForm.value.baseFare}, PerKm ${fareForm.value.perKm}, Commission ${fareForm.value.commissionPercent}%`,
+    });
+    await loadSecurityData();
+    toastStore.push({ title: t('settings.pricing'), description: t('app.save'), variant: 'success' });
+  } catch (error) {
+    toastStore.push({
+      title: t('settings.pricing'),
+      description: error?.message || 'Could not save fare settings.',
+      variant: 'error',
+    });
+  }
 }
 
 async function saveModules() {
@@ -168,7 +176,10 @@ async function togglePerm(module, action) {
   toastStore.push({ title: updated.name, description: `${module} · ${action}`, variant: 'info' });
 }
 
-onMounted(() => {
+onMounted(async () => {
+  if (appEnv.apiMode === 'laravel') {
+    await tenantStore.fetchFareConfig();
+  }
   syncForms();
   void loadSecurityData();
 });

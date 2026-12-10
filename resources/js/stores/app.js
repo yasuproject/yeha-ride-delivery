@@ -2,6 +2,8 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { companyService } from '@/modules/companies/services/companyService';
 import { mockCompanies } from '@/services/mockDatabase';
+import { appEnv } from '@/config/env';
+import { httpClient } from '@/services/api';
 
 export const useTenantStore = defineStore('tenant', () => {
   const companies = ref(structuredClone(mockCompanies));
@@ -29,8 +31,31 @@ export const useTenantStore = defineStore('tenant', () => {
     loading.value = true;
     try {
       companies.value = await companyService.list();
+      await fetchFareConfig();
     } finally {
       loading.value = false;
+    }
+  }
+
+  async function fetchFareConfig() {
+    if (appEnv.apiMode !== 'laravel') return;
+    const { data } = await httpClient.get('/fares');
+    const settings = data.data || [];
+    const fareSetting =
+      settings.find((item) => item.category === 'ride_standard') ||
+      settings[0];
+    if (fareSetting) {
+      activeTenant.value.fareConfig = {
+        ...activeTenant.value.fareConfig,
+        currency: fareSetting.currency,
+        category: fareSetting.category,
+        label: fareSetting.label,
+        baseFare: fareSetting.baseFare,
+        perKm: fareSetting.perKm,
+        perMinute: fareSetting.perMinute,
+        minimumFare: fareSetting.minimumFare,
+        commissionPercent: fareSetting.commissionPercent,
+      };
     }
   }
 
@@ -52,6 +77,36 @@ export const useTenantStore = defineStore('tenant', () => {
   }
 
   async function updateFareConfig(patch) {
+    if (appEnv.apiMode === 'laravel') {
+      const category = patch.category || 'ride_standard';
+      const payload = {
+        label: patch.label,
+        baseFare: patch.baseFare,
+        perKm: patch.perKm,
+        perMinute: patch.perMinute,
+        minimumFare: patch.minimumFare,
+        commissionPercent: patch.commissionPercent,
+        currency: patch.currency,
+      };
+      const { data } = await httpClient.patch(
+        `/fares/${encodeURIComponent(category)}`,
+        payload,
+      );
+      const saved = data.data;
+      activeTenant.value.fareConfig = {
+        ...activeTenant.value.fareConfig,
+        category: saved.category,
+        label: saved.label,
+        currency: saved.currency,
+        baseFare: saved.baseFare,
+        perKm: saved.perKm,
+        perMinute: saved.perMinute,
+        minimumFare: saved.minimumFare,
+        commissionPercent: saved.commissionPercent,
+      };
+      return saved;
+    }
+
     const updated = await companyService.update(activeTenant.value.id, {
       fareConfig: { ...activeTenant.value.fareConfig, ...patch },
     });
@@ -78,6 +133,7 @@ export const useTenantStore = defineStore('tenant', () => {
     modules,
     loading,
     fetchCompanies,
+    fetchFareConfig,
     setActiveTenant,
     updateBranding,
     updateFareConfig,
