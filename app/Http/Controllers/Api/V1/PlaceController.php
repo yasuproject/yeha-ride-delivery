@@ -104,8 +104,14 @@ class PlaceController extends Controller
                     [$term, $this->escapeLike($term) . '%'],
                 );
             }
-
-            $query->orderBy('distance_score');
+            if ($term === '') {
+                // Curated dashboard suggestions lead the empty-state list,
+                // while distance breaks ties for the nearest pickup/drop-off.
+                $query->orderByDesc('is_suggested')
+                    ->orderBy('distance_score');
+            } else {
+                $query->orderBy('distance_score');
+            }
         } else {
             if ($term !== '') {
                 $query->orderByRaw(
