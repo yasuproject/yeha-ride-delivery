@@ -4,8 +4,11 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CompanyController;
 use App\Http\Controllers\Api\V1\DeliveryController;
 use App\Http\Controllers\Api\V1\DriverController;
+use App\Http\Controllers\Api\V1\DriverTripController;
+use App\Http\Controllers\Api\V1\FareController;
 use App\Http\Controllers\Api\V1\FinanceController;
 use App\Http\Controllers\Api\V1\NotificationController;
+use App\Http\Controllers\Api\V1\RouteController;
 use App\Http\Controllers\Api\V1\PassengerController;
 use App\Http\Controllers\Api\V1\PlaceController;
 use App\Http\Controllers\Api\V1\RideController;
@@ -38,6 +41,42 @@ Route::prefix('v1')->group(function () {
         Route::get('places/categories', [PlaceController::class, 'categories']);
         Route::get('places', [PlaceController::class, 'index']);
         Route::get('places/{place}', [PlaceController::class, 'show']);
+
+        // Pricing and road routing for the start-trip quote. Both are public
+        // because they contain no passenger data, but they are rate limited.
+        Route::get('fares', [FareController::class, 'index'])->middleware('throttle:60,1');
+        Route::post('fares/estimate', [FareController::class, 'estimate'])->middleware('throttle:120,1');
+        Route::post('routes/estimate', [RouteController::class, 'estimate'])->middleware('throttle:60,1');
+    });
+
+    // Driver-app bookings and realtime availability. Authentication is the
+    // per-driver bearer token issued by public login, not staff sanctum.
+    Route::middleware('driver.token')->prefix('driver')->group(function () {
+        Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
+
+        Route::get('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'show']);
+        Route::post('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'update']);
+        Route::post('availability/heartbeat', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'heartbeat']);
+        Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
+        Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
+
+        // Driver app data (production; DB-backed)
+        Route::get('bootstrap', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'bootstrap']);
+        Route::get('notifications', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'notifications']);
+        Route::post('notifications/{id}/read', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'markNotificationRead']);
+        Route::post('notifications/read-all', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'markAllNotificationsRead']);
+        Route::get('documents', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'documents']);
+        Route::post('documents', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'upsertDocument']);
+        Route::get('vehicles', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'vehicles']);
+        Route::post('vehicles', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'storeVehicle']);
+        Route::patch('vehicles/{id}', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'updateVehicle']);
+        Route::post('vehicles/{id}/activate', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'activateVehicle']);
+        Route::get('tickets', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'tickets']);
+        Route::post('tickets', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'storeTicket']);
+        Route::post('tickets/{id}/reply', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'replyTicket']);
+        Route::get('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'getSettings']);
+        Route::patch('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'updateSettings']);
+        Route::post('payouts', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'requestPayout']);
     });
 
     // Same public place reads on the main API prefix so the driver app can use
@@ -100,6 +139,9 @@ Route::prefix('v1')->group(function () {
         Route::post('places', [PlaceController::class, 'store']);
         Route::patch('places/{place}', [PlaceController::class, 'update']);
         Route::delete('places/{place}', [PlaceController::class, 'destroy']);
+
+        // Fare management. Only authenticated staff can change pricing.
+        Route::patch('fares/{category}', [FareController::class, 'update']);
 
         // RBAC, audit & settings
         Route::get('roles', [SettingController::class, 'roles']);

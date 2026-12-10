@@ -180,9 +180,13 @@ class PlaceApiTest extends TestCase
             ->assertJsonValidationErrors('latitude');
     }
 
-    public function test_dashboard_place_management_requires_a_staff_session(): void
+    public function test_place_reads_are_public_but_writes_require_a_staff_session(): void
     {
-        $this->getJson('/api/v1/places')->assertStatus(401);
+        $this->place(['name' => 'Public read place']);
+
+        $this->getJson('/api/v1/places')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Public read place');
 
         $this->postJson('/api/v1/places', [
             'name' => 'Staff only place',

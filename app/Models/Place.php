@@ -31,5 +31,5 @@ class Place extends Model
         'is_active' => 'boolean',
     ];
 
-    protected $hidden = ['created_at', 'updated_at'];
+    protected $hidden = ['created_at', 'updated_at', 'distance_score'];
 }

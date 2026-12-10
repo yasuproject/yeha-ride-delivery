@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Place;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -32,18 +34,34 @@ class PlaceController extends Controller
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $query = Place::query()
-            ->when($data['q'] ?? null, function ($query, string $term) {
-                $term = trim($term);
-                if ($term === '') {
-                    return;
+        $term = trim((string) ($data['q'] ?? ''));
+        $perPage = (int) ($data['per_page'] ?? 30);
+        $page = (int) ($data['page'] ?? 1);
+
+        $query = Place::query();
+
+        if ($term !== '') {
+            $tokens = array_values(array_filter(
+                preg_split('/\s+/u', $term) ?: [],
+                static fn (string $token): bool => $token !== '',
+            ));
+
+            // Every word must match somewhere (name, local name or category),
+            // which makes multi-word partial searches behave predictably.
+            $query->where(function ($inner) use ($tokens) {
+                foreach ($tokens as $token) {
+                    $like = '%' . $this->escapeLike($token) . '%';
+                    $inner->where(function ($match) use ($like) {
+                        $match->where('name', 'like', $like)
+                            ->orWhere('name_tig', 'like', $like)
+                            ->orWhere('category', 'like', $like)
+                            ->orWhere('subcategory', 'like', $like);
+                    });
                 }
-                $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term) . '%';
-                $query->where(function ($inner) use ($like) {
-                    $inner->where('name', 'like', $like)
-                        ->orWhere('name_tig', 'like', $like);
-                });
-            })
+            });
+        }
+
+        $query
             ->when($data['category'] ?? null, fn ($query, $value) => $query->where('category', $value))
             ->when($data['subcategory'] ?? null, fn ($query, $value) => $query->where('subcategory', $value))
             ->when(array_key_exists('suggested', $data) && $data['suggested'] !== null, function ($query) use ($data) {
@@ -78,17 +96,46 @@ class PlaceController extends Controller
                 ->selectRaw(
                     '((latitude - ?) * (latitude - ?) + (longitude - ?) * (longitude - ?)) as distance_score',
                     [$lat, $lat, $lng, $lng],
-                )
-                ->orderBy('distance_score');
+                );
+
+            if ($term !== '') {
+                $query->orderByRaw(
+                    'CASE WHEN LOWER(name) = LOWER(?) THEN 0 WHEN name LIKE ? THEN 1 ELSE 2 END',
+                    [$term, $this->escapeLike($term) . '%'],
+                );
+            }
+
+            $query->orderBy('distance_score');
         } else {
+            if ($term !== '') {
+                $query->orderByRaw(
+                    'CASE WHEN LOWER(name) = LOWER(?) THEN 0 WHEN name LIKE ? THEN 1 ELSE 2 END',
+                    [$term, $this->escapeLike($term) . '%'],
+                );
+            }
+
             $query->orderByDesc('is_suggested')
                 ->orderBy('name');
         }
 
-        $places = $query->paginate($data['per_page'] ?? 30);
+        $places = $query->paginate($perPage, ['*'], 'page', $page);
+
+        if ($term !== '' && $places->total() === 0) {
+            // No literal match (common for misspelled or differently
+            // transliterated names). Rank a bounded candidate set in PHP.
+            $fuzzy = $this->fuzzySearch($term, $lat, $lng, $perPage, $page);
+
+            return response()->json([
+                'data' => $fuzzy['data'],
+                'meta' => $fuzzy['meta'],
+                'fuzzy' => true,
+            ]);
+        }
+
+        $items = $this->serializePlaces(collect($places->items()), $lat, $lng);
 
         return response()->json([
-            'data' => collect($places->items())->map(fn (Place $place) => $place->toApiArray())->values(),
+            'data' => $items,
             'meta' => [
                 'total' => $places->total(),
                 'page' => $places->currentPage(),
@@ -96,6 +143,136 @@ class PlaceController extends Controller
                 'lastPage' => $places->lastPage(),
             ],
         ]);
+    }
+
+    private function escapeLike(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    /**
+     * @return array{data: array<int, array<string, mixed>>, meta: array<string, int>}
+     */
+    private function fuzzySearch(string $term, ?float $lat, ?float $lng, int $perPage, int $page): array
+    {
+        $needle = $this->normalizeSearchText($term);
+        $needleLength = max(3, mb_strlen($needle));
+
+        $candidates = Place::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->limit(400)
+            ->get()
+            ->map(function (Place $place) use ($needle, $needleLength) {
+                $name = $this->normalizeSearchText($place->name . ' ' . ($place->name_tig ?? ''));
+
+                $score = 2.0;
+                if ($needle !== '' && str_contains($name, $needle)) {
+                    $score = 0.0;
+                } else {
+                    $percent = 0.0;
+                    similar_text($needle, $name, $percent);
+                    $bestWord = 99;
+                    foreach (preg_split('/\s+/u', $name) ?: [] as $word) {
+                        if ($word === '') {
+                            continue;
+                        }
+                        $bestWord = min($bestWord, levenshtein($needle, $word));
+                    }
+                    $score = (1 - $percent / 100) + ($bestWord / $needleLength);
+                }
+
+                return ['place' => $place, 'score' => $score];
+            })
+            ->filter(fn (array $row): bool => $row['score'] <= 1.35)
+            ->sortBy([
+                fn (array $a, array $b) => $a['score'] <=> $b['score'],
+                fn (array $a, array $b) => $a['place']->name <=> $b['place']->name,
+            ])
+            ->values();
+
+        $total = $candidates->count();
+        $pageItems = $candidates
+            ->forPage($page, $perPage)
+            ->pluck('place')
+            ->values();
+
+        return [
+            'data' => $this->serializePlaces($pageItems, $lat, $lng),
+            'meta' => [
+                'total' => $total,
+                'page' => $page,
+                'perPage' => $perPage,
+                'lastPage' => max(1, (int) ceil($total / max(1, $perPage))),
+            ],
+        ];
+    }
+
+    /**
+     * Normalizes common Ethiopic homophones so spelling variants such as
+     * Häger/Selam still match each other.
+     */
+    private function normalizeSearchText(string $value): string
+    {
+        $value = mb_strtolower(trim($value));
+        $map = [
+            'ሃ' => 'ሀ', 'ሓ' => 'ሀ', 'ሐ' => 'ሀ', 'ኀ' => 'ሀ', 'ኃ' => 'ሀ', 'ኻ' => 'ሀ',
+            'ሠ' => 'ሰ', 'ሡ' => 'ሰ', 'ሢ' => 'ሰ', 'ሣ' => 'ሰ', 'ሤ' => 'ሰ', 'ሥ' => 'ሰ', 'ሦ' => 'ሰ', 'ሧ' => 'ሰ',
+            'ዐ' => 'አ', 'ዑ' => 'አ', 'ዒ' => 'አ', 'ዓ' => 'አ', 'ዔ' => 'አ', 'ዕ' => 'አ', 'ዖ' => 'አ',
+            'ጸ' => 'ፀ', 'ጹ' => 'ፀ', 'ጺ' => 'ፀ', 'ጻ' => 'ፀ', 'ጼ' => 'ፀ', 'ጽ' => 'ፀ', 'ጾ' => 'ፀ', 'ጿ' => 'ፀ',
+        ];
+
+        return strtr($value, $map);
+    }
+
+    /**
+     * Serializes places and removes duplicates caused by the same physical
+     * place appearing twice in the imported dataset.
+     *
+     * @param  Collection<int, Place>  $places
+     * @return array<int, array<string, mixed>>
+     */
+    private function serializePlaces(Collection $places, ?float $lat, ?float $lng): array
+    {
+        $seen = [];
+        $items = [];
+
+        foreach ($places as $place) {
+            $payload = $place->toApiArray();
+
+            if ($lat !== null && $lng !== null) {
+                $payload['distanceKm'] = round(self::distanceBetween(
+                    $lat,
+                    $lng,
+                    (float) $place->latitude,
+                    (float) $place->longitude,
+                ), 2);
+            }
+
+            $key = mb_strtolower(trim((string) $place->name))
+                . '|' . round((float) $place->latitude, 5)
+                . '|' . round((float) $place->longitude, 5);
+
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $items[] = $payload;
+        }
+
+        return $items;
+    }
+
+    private static function distanceBetween(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $toRad = static fn (float $deg): float => $deg * M_PI / 180;
+        $dLat = $toRad($lat2 - $lat1);
+        $dLng = $toRad($lng2 - $lng1);
+        $sinLat = sin($dLat / 2);
+        $sinLng = sin($dLng / 2);
+        $h = $sinLat * $sinLat + cos($toRad($lat1)) * cos($toRad($lat2)) * $sinLng * $sinLng;
+
+        return 6371 * 2 * atan2(sqrt($h), sqrt(1 - $h));
     }
 
     /**

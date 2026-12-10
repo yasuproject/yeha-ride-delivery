@@ -8,18 +8,12 @@ use Tests\TestCase;
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * The API root serves the SPA shell; browser redirects are handled by the
+     * frontend router so bookmarked deep links keep working.
      */
-    public function test_the_root_redirect_uses_the_configured_frontend_url(): void
+    public function test_the_root_serves_the_app(): void
     {
-        config([
-            'app.url' => 'https://api.example.test',
-            'app.frontend_url' => 'https://app.example.test',
-        ]);
-
-        $response = $this->get('/');
-
-        $response->assertRedirect('https://app.example.test');
+        $this->get('/')->assertOk();
     }
 
     public function test_same_origin_root_does_not_redirect_loop(): void
