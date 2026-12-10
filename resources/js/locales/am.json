@@ -317,6 +317,8 @@
     "saveFailed": "ቦታውን ማስቀመጥ አልተቻለም።",
     "deleteFailed": "ቦታውን መሰረዝ አልተቻለም።",
     "confirmDelete": "ይህን ቦታ ይሰርዙ? ከመዳረሻ ምክሮች ይወገዳል።",
+"confirmDeleteTitle": "ቦታ ይሰርዙ?",
+"confirmDeleteMessage": "ይህ እርምጃ ሊመለስ አይችልም። ቦታው ከመዳረሻ ምክሮች ይወገዳል።"
     "required": "ያስፈልጋል",
     "invalidCoordinate": "ትክክለኛ መጋጠሚያ ያስገቡ",
     "total": "ቦታዎች",

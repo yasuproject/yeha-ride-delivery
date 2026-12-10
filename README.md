@@ -218,6 +218,34 @@ All seeded users use password: `password`
 
 - Base URL: `/api/v1`
 - Auth: `Authorization: Bearer <token>` (Sanctum personal access token)
+
+## Flutter driver app connection
+
+The Flutter app in the parent directory uses this API without a separate SDK.
+The shared client is `lib/core/services/api_client.dart`, and the default host is
+`https://ride.sebrisat.com`.
+
+For local development:
+
+```powershell
+flutter run --dart-define=YEHA_BASE_URL=http://127.0.0.1:8000
+```
+
+For an Android emulator:
+
+```powershell
+flutter run --dart-define=YEHA_BASE_URL=http://10.0.2.2:8000
+```
+
+For production:
+
+```powershell
+flutter build apk --release
+```
+
+The production server must expose the API at `/api/v1` and the Laravel document
+root must be `api/public`. Production host and CORS/trusted-domain values must
+use the same HTTPS domain.
 - Tenant scoping: `X-Tenant-ID` for super-admin cross-tenant operations
 - Frontend runtime config is injected by Laravel in `resources/views/app.blade.php` (`window.config`) and read by `resources/js/config/env.js`
 

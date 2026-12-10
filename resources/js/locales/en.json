@@ -317,6 +317,8 @@
     "saveFailed": "Could not save the place.",
     "deleteFailed": "Could not delete the place.",
     "confirmDelete": "Delete this place? It will disappear from destination suggestions.",
+"confirmDeleteTitle": "Delete place?",
+"confirmDeleteMessage": "This action cannot be undone. The place will disappear from destination suggestions."
     "required": "Required",
     "invalidCoordinate": "Enter a valid coordinate",
     "total": "places",

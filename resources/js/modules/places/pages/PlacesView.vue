@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import {
   ChevronLeft,
   ChevronRight,
+  Loader2,
   Star,
   Trash2,
 } from 'lucide-vue-next';
@@ -131,6 +132,35 @@ function openEdit(place) {
   Object.keys(errors).forEach((key) => delete errors[key]);
   formError.value = null;
   editorOpen.value = true;
+}
+
+const deleteTarget = ref(null);
+
+function confirmDelete(place) {
+  deleteTarget.value = place;
+}
+
+function cancelDelete() {
+  deleteTarget.value = null;
+}
+
+async function remove() {
+  const place = deleteTarget.value;
+  if (!place) return;
+  saving.value = true;
+  try {
+    await placeService.remove(place.id);
+    toastStore.push({ title: t('places.deleted'), variant: 'success' });
+    deleteTarget.value = null;
+    await Promise.all([loadPlaces(), loadCategories()]);
+  } catch (err) {
+    toastStore.push({
+      title: err.message || t('places.deleteFailed'),
+      variant: 'error',
+    });
+  } finally {
+    saving.value = false;
+  }
 }
 
 function validate() {
@@ -382,7 +412,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
                     type="button"
                     class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
                     :title="t('app.delete')"
-                    @click="remove(place)"
+                    @click="confirmDelete(place)"
                   >
                     <Trash2 class="h-3.5 w-3.5" />
                   </button>
@@ -541,5 +571,73 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
         </div>
       </form>
     </SlideDrawer>
+
+    <!-- Modern Delete Confirmation Modal -->
+    <Teleport to="body">
+      <Transition
+        name="modal"
+        enter-active-class="transition duration-200 ease-out"
+        leave-active-class="transition duration-150 ease-in"
+        enter-from-class="opacity-0"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="deleteTarget"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+          @click.self="cancelDelete"
+        >
+          <div
+            class="mx-4 w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-neutral-900"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-modal-title"
+          >
+            <div class="flex items-start gap-4">
+              <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-100 dark:bg-red-950/40">
+                <Trash2 class="h-6 w-6 text-red-600 dark:text-red-400" />
+              </div>
+              <div class="flex-1">
+                <h3
+                  id="delete-modal-title"
+                  class="text-base font-bold text-neutral-950 dark:text-white"
+                >
+                  {{ t('places.confirmDeleteTitle') }}
+                </h3>
+                <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
+                  {{ t('places.confirmDeleteMessage') }}
+                </p>
+                <p
+                  v-if="deleteTarget"
+                  class="mt-2 rounded-lg bg-neutral-50 px-3 py-2 text-sm font-semibold text-neutral-950 dark:bg-neutral-800 dark:text-white"
+                >
+                  {{ deleteTarget.name }}
+                </p>
+              </div>
+            </div>
+
+            <div class="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                :disabled="saving"
+                @click="cancelDelete"
+              >
+                {{ t('app.cancel') }}
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60 dark:bg-red-500 dark:hover:bg-red-600"
+                :disabled="saving"
+                @click="remove"
+              >
+                <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
+                <Trash2 v-else class="h-3.5 w-3.5" />
+                <span>{{ t('app.delete') }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
