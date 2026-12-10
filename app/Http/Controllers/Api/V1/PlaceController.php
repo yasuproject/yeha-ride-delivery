@@ -99,6 +99,7 @@ class PlaceController extends Controller
                 );
 
             if ($term !== '') {
+                $query->orderByDesc('is_suggested');
                 $query->orderByRaw(
                     'CASE WHEN LOWER(name) = LOWER(?) THEN 0 WHEN name LIKE ? THEN 1 ELSE 2 END',
                     [$term, $this->escapeLike($term) . '%'],
