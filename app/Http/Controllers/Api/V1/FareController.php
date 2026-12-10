@@ -60,7 +60,14 @@ class FareController extends Controller
      */
     public function update(Request $request, string $category): JsonResponse
     {
+        $category = trim($category);
         $setting = FareSetting::where('category', $category)->first();
+        if (! $setting && $category === 'ride_standard') {
+            $setting = FareSetting::where('is_active', true)
+                ->orderByRaw("CASE WHEN category = 'ride_standard' THEN 0 ELSE 1 END")
+                ->orderBy('label')
+                ->first();
+        }
         if (! $setting) {
             return response()->json(['ok' => false, 'message' => 'Fare category not found.'], 404);
         }

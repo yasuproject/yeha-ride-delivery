@@ -78,7 +78,7 @@ export const useTenantStore = defineStore('tenant', () => {
 
   async function updateFareConfig(patch) {
     if (appEnv.apiMode === 'laravel') {
-      const category = patch.category || 'ride_standard';
+      const category = 'ride_standard';
       const payload = {
         label: patch.label,
         baseFare: patch.baseFare,
