@@ -19,6 +19,7 @@ class Passenger extends Model
         'name',
         'phone',
         'email',
+        'avatar_url',
         'status',
         'total_rides',
         'wallet_balance',

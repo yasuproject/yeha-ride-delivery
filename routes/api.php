@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CompanyController;
 use App\Http\Controllers\Api\V1\DeliveryController;
 use App\Http\Controllers\Api\V1\DriverController;
+use App\Http\Controllers\Api\V1\DriverPassengerController;
 use App\Http\Controllers\Api\V1\DriverTripController;
 use App\Http\Controllers\Api\V1\FareController;
 use App\Http\Controllers\Api\V1\FinanceController;
@@ -54,6 +55,8 @@ Route::prefix('v1')->group(function () {
     Route::middleware('driver.token')->prefix('driver')->group(function () {
         Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
         Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
+        Route::get('passengers/lookup', [DriverPassengerController::class, 'lookup'])
+            ->middleware('throttle:120,1');
         Route::get('trips/{ride}', [DriverTripController::class, 'show'])->middleware('throttle:120,1');
         Route::post('trips/{ride}/start', [DriverTripController::class, 'start'])->middleware('throttle:60,1');
         Route::post('trips/{ride}/track', [DriverTripController::class, 'track'])->middleware('throttle:240,1');

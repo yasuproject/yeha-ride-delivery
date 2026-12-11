@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\FareSetting;
+use App\Models\Passenger;
 use App\Models\Ride;
 use App\Services\FareCalculator;
 use App\Support\EthiopianPhone;
@@ -60,6 +61,8 @@ class DriverTripController extends Controller
             ], 422);
         }
 
+        $passenger = $this->resolvePassenger($phone, $driver->company_id);
+
         $existing = Ride::where('client_request_id', $data['requestId'])
             ->where('driver_id', $driver->id)
             ->first();
@@ -67,6 +70,7 @@ class DriverTripController extends Controller
             return response()->json([
                 'data' => $existing->toApiArray(),
                 'fare' => $existing->fare_breakdown,
+                'passenger' => $this->publicPassenger($passenger),
                 'duplicate' => true,
             ]);
         }
@@ -103,7 +107,7 @@ class DriverTripController extends Controller
             'reference' => $this->uniqueReference(),
             'client_request_id' => $data['requestId'],
             'company_id' => $companyId,
-            'passenger_id' => null,
+            'passenger_id' => $passenger?->id,
             'passenger_name' => trim($data['passengerName']),
             'passenger_phone' => $phone,
             'driver_id' => $driver->id,
@@ -162,6 +166,7 @@ class DriverTripController extends Controller
             return response()->json([
                 'data' => $ride->toApiArray(),
                 'fare' => $ride->fare_breakdown,
+                'passenger' => $this->publicPassenger($passenger),
                 'duplicate' => true,
             ]);
         }
@@ -169,6 +174,7 @@ class DriverTripController extends Controller
         return response()->json([
             'data' => $ride->toApiArray(),
             'fare' => $breakdown,
+            'passenger' => $this->publicPassenger($passenger),
         ], 201);
     }
 
@@ -468,6 +474,45 @@ class DriverTripController extends Controller
             'trackPoints' => DB::table('ride_track_points')->where('ride_id', $ride->id)->count(),
             'serverTime' => now()->toISOString(),
         ]);
+    }
+
+    /**
+     * Finds the company passenger record for a booked phone number so the trip
+     * is linked to the real customer and can show their avatar / rating.
+     */
+    private function resolvePassenger(string $phone, ?string $companyId): ?Passenger
+    {
+        return Passenger::query()
+            ->where('phone', $phone)
+            ->when($companyId, function ($query) use ($companyId) {
+                $query->where(function ($q) use ($companyId) {
+                    $q->where('company_id', $companyId)->orWhereNull('company_id');
+                });
+            })
+            ->orderByDesc('total_rides')
+            ->first();
+    }
+
+    /**
+     * Only the fields a driver needs to confirm the passenger in the car are
+     * returned. Wallet balances, notes and complaint history stay private.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function publicPassenger(?Passenger $passenger): ?array
+    {
+        if (! $passenger) {
+            return null;
+        }
+
+        return [
+            'id' => $passenger->id,
+            'name' => $passenger->name,
+            'phone' => $passenger->phone,
+            'avatarUrl' => $passenger->avatar_url,
+            'rating' => $passenger->rating !== null ? (float) $passenger->rating : null,
+            'totalRides' => (int) $passenger->total_rides,
+        ];
     }
 
     /**

@@ -281,4 +281,62 @@ class DriverTripApiTest extends TestCase
         $this->assertNotNull($other);
         $this->assertNull($ride->fresh()->started_at);
     }
+
+    private function passenger(array $overrides = []): \App\Models\Passenger
+    {
+        return \App\Models\Passenger::create(array_merge([
+            'id' => 'pas_' . uniqid(),
+            'company_id' => 'comp_yeha',
+            'name' => 'Hana Tesfay',
+            'phone' => '+251912345678',
+            'email' => 'hana@example.test',
+            'avatar_url' => 'https://cdn.example.test/hana.jpg',
+            'status' => 'active',
+            'total_rides' => 12,
+            'wallet_balance' => 0,
+            'rating' => 4.9,
+            'complaints_count' => 0,
+            'notes' => '',
+        ], $overrides));
+    }
+
+    public function test_a_driver_can_look_up_a_passenger_by_phone_or_name(): void
+    {
+        $this->driver();
+        $passenger = $this->passenger();
+
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/passengers/lookup?phone=0912345678')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $passenger->id)
+            ->assertJsonPath('data.0.name', 'Hana Tesfay')
+            ->assertJsonPath('data.0.avatarUrl', 'https://cdn.example.test/hana.jpg')
+            ->assertJsonPath('data.0.rating', 4.9);
+
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/passengers/lookup?search=Hana')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $passenger->id);
+    }
+
+    public function test_passenger_lookup_requires_a_driver_token(): void
+    {
+        $this->getJson('/api/v1/driver/passengers/lookup?phone=0912345678')
+            ->assertStatus(401);
+    }
+
+    public function test_a_booking_links_to_the_matching_passenger_record(): void
+    {
+        $this->driver();
+        $passenger = $this->passenger();
+
+        $response = $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/trips', $this->payload())
+            ->assertCreated()
+            ->assertJsonPath('passenger.id', $passenger->id)
+            ->assertJsonPath('passenger.name', 'Hana Tesfay');
+
+        $this->assertSame($passenger->id, $response->json('data.passengerId'));
+        $this->assertSame($passenger->id, Ride::firstWhere('passenger_phone', '+251912345678')->passenger_id);
+    }
 }
