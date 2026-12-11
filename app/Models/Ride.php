@@ -40,6 +40,11 @@ class Ride extends Model
         'status',
         'source',
         'scheduled_for',
+        'started_at',
+        'completed_at',
+        'actual_distance_km',
+        'actual_duration_sec',
+        'final_breakdown',
         'timeline',
     ];
 
@@ -54,6 +59,11 @@ class Ride extends Model
         'commission_amount' => 'float',
         'driver_earnings' => 'float',
         'scheduled_for' => 'datetime',
+        'started_at' => 'datetime',
+        'completed_at' => 'datetime',
+        'actual_distance_km' => 'float',
+        'actual_duration_sec' => 'integer',
+        'final_breakdown' => 'array',
     ];
 
     protected $hidden = ['updated_at'];

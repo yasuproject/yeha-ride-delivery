@@ -173,6 +173,361 @@ class DriverTripController extends Controller
     }
 
     /**
+     * Starts (or resumes) the active trip. Idempotent: calling it twice never
+     * resets the driver's real started_at time or the accumulated distance.
+     */
+    public function start(Request $request, string $rideId): JsonResponse
+    {
+        $ride = $this->driverRide($request, $rideId);
+        if ($ride instanceof JsonResponse) {
+            return $ride;
+        }
+
+        if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'This trip is already closed.',
+            ], 422);
+        }
+
+        if ($ride->started_at === null) {
+            // A driver can only run one trip at a time.
+            $other = Ride::where('driver_id', $ride->driver_id)
+                ->where('id', '!=', $ride->id)
+                ->whereIn('status', ['in_progress'])
+                ->exists();
+            if ($other) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'You already have another trip in progress.',
+                ], 409);
+            }
+
+            $ride->started_at = now();
+            $ride->status = 'in_progress';
+            $ride->timeline = $this->appendTimeline($ride->timeline, 'in_progress', $ride->started_at);
+            $ride->save();
+        } elseif ($ride->status === 'accepted') {
+            $ride->status = 'in_progress';
+            $ride->save();
+        }
+
+        $this->publishTripEvent($ride, 'trip.started', [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'status' => $ride->status,
+            'startedAt' => optional($ride->started_at)->toISOString(),
+            'pickup' => $ride->pickup,
+            'destination' => $ride->destination,
+        ]);
+
+        return response()->json([
+            'data' => $ride->fresh()->toApiArray(),
+            'serverTime' => now()->toISOString(),
+        ]);
+    }
+
+    /**
+     * Accepts a batch of GPS points. Every point carries a client generated id
+     * so a retried batch after a dropped connection is a no-op instead of a
+     * duplicate track segment.
+     */
+    public function track(Request $request, string $rideId): JsonResponse
+    {
+        $ride = $this->driverRide($request, $rideId);
+        if ($ride instanceof JsonResponse) {
+            return $ride;
+        }
+
+        if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'This trip is already closed.',
+            ], 422);
+        }
+
+        $data = $request->validate([
+            'points' => ['required', 'array', 'max:500'],
+            'points.*.id' => ['required', 'string', 'max:80'],
+            'points.*.lat' => ['required', 'numeric', 'between:-90,90'],
+            'points.*.lng' => ['required', 'numeric', 'between:-180,180'],
+            'points.*.accuracy' => ['nullable', 'numeric', 'min:0', 'max:10000'],
+            'points.*.speed' => ['nullable', 'numeric', 'min:0', 'max:120'],
+            'points.*.heading' => ['nullable', 'numeric', 'min:0', 'max:360'],
+            'points.*.recordedAt' => ['required', 'date'],
+            'distanceKm' => ['nullable', 'numeric', 'min:0', 'max:2000'],
+            'durationSec' => ['nullable', 'integer', 'min:0', 'max:172800'],
+        ]);
+
+        $now = now();
+        $rows = [];
+        foreach ($data['points'] as $point) {
+            $rows[] = [
+                'client_point_id' => $point['id'],
+                'ride_id' => $ride->id,
+                'latitude' => (float) $point['lat'],
+                'longitude' => (float) $point['lng'],
+                'accuracy' => isset($point['accuracy']) ? (float) $point['accuracy'] : null,
+                'speed' => isset($point['speed']) ? (float) $point['speed'] : null,
+                'heading' => isset($point['heading']) ? (float) $point['heading'] : null,
+                'recorded_at' => $point['recordedAt'],
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        if ($rows !== []) {
+            DB::table('ride_track_points')->insertOrIgnore($rows);
+        }
+
+        $distance = isset($data['distanceKm']) ? round((float) $data['distanceKm'], 2) : null;
+        $duration = isset($data['durationSec']) ? (int) $data['durationSec'] : null;
+
+        $changed = false;
+        if ($distance !== null
+            && ($ride->actual_distance_km === null || $distance > $ride->actual_distance_km)) {
+            $ride->actual_distance_km = $distance;
+            $changed = true;
+        }
+        if ($duration !== null
+            && ($ride->actual_duration_sec === null || $duration > $ride->actual_duration_sec)) {
+            $ride->actual_duration_sec = $duration;
+            $changed = true;
+        }
+        if ($changed) {
+            $ride->save();
+        }
+
+        $total = DB::table('ride_track_points')->where('ride_id', $ride->id)->count();
+
+        // One Ably message per accepted batch keeps live tracking responsive
+        // without flooding the channel with every raw GPS fix.
+        $this->publishTripEvent($ride, 'trip.location', [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'distanceKm' => $ride->actual_distance_km,
+            'durationSec' => $ride->actual_duration_sec,
+            'points' => $total,
+            'lastPoint' => $rows !== [] ? [
+                'lat' => (float) end($rows)['latitude'],
+                'lng' => (float) end($rows)['longitude'],
+                'recordedAt' => end($rows)['recorded_at'],
+            ] : null,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'received' => count($rows),
+            'totalPoints' => $total,
+            'distanceKm' => $ride->actual_distance_km,
+            'durationSec' => $ride->actual_duration_sec,
+            'serverTime' => now()->toISOString(),
+        ]);
+    }
+
+    /**
+     * Finalises the trip. The server is authoritative for the final fare and
+     * is idempotent, so a completion retried after a timeout never charges the
+     * passenger twice.
+     */
+    public function complete(Request $request, string $rideId): JsonResponse
+    {
+        $ride = $this->driverRide($request, $rideId);
+        if ($ride instanceof JsonResponse) {
+            return $ride;
+        }
+
+        if ($ride->completed_at !== null) {
+            return response()->json([
+                'data' => $ride->toApiArray(),
+                'fare' => $ride->final_breakdown ?? $ride->fare_breakdown,
+                'duplicate' => true,
+            ]);
+        }
+
+        $data = $request->validate([
+            'distanceKm' => ['required', 'numeric', 'min:0', 'max:2000'],
+            'durationSec' => ['required', 'integer', 'min:0', 'max:172800'],
+            'finalPoint' => ['nullable', 'array'],
+            'finalPoint.lat' => ['required_with:finalPoint', 'numeric', 'between:-90,90'],
+            'finalPoint.lng' => ['required_with:finalPoint', 'numeric', 'between:-180,180'],
+        ]);
+
+        if ($ride->status === 'cancelled') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'This trip was cancelled.',
+            ], 422);
+        }
+
+        // Server-side guard: the GPS distance can never exceed a generous
+        // multiple of the planned road distance (protects against tampering).
+        $planned = max(0.1, (float) $ride->distance_km);
+        $distanceKm = round((float) $data['distanceKm'], 2);
+        if ($distanceKm > $planned * 4 + 40) {
+            $distanceKm = round($planned * 4 + 40, 2);
+        }
+
+        $durationSec = max(1, (int) $data['durationSec']);
+        if ($ride->started_at !== null) {
+            // Trust the wall clock when the driver's device timer is wildly
+            // off, but never allow a completion in the future. Carbon 3 can
+            // return a signed diff, so normalise it.
+            $wall = max(1, (int) abs(now()->diffInSeconds($ride->started_at)));
+            if ($durationSec > $wall + 120) {
+                $durationSec = $wall;
+            }
+        }
+        $durationMin = max(1, (int) round($durationSec / 60));
+
+        $companyId = $ride->company_id ?: (string) Company::query()->orderBy('id')->value('id');
+        $config = $this->fareConfig($ride->fare_category, $companyId);
+        $breakdown = FareCalculator::breakdown($distanceKm, $durationMin, $config);
+
+        DB::transaction(function () use ($ride, $distanceKm, $durationSec, $breakdown, $data) {
+            $ride->status = 'completed';
+            $ride->completed_at = now();
+            $ride->actual_distance_km = $distanceKm;
+            $ride->actual_duration_sec = $durationSec;
+            $ride->final_breakdown = $breakdown;
+            $ride->fare_amount = $breakdown['fareAmount'];
+            $ride->commission_amount = $breakdown['commissionAmount'];
+            $ride->driver_earnings = $breakdown['driverEarnings'];
+            $ride->timeline = $this->appendTimeline($ride->timeline, 'completed', $ride->completed_at);
+            $ride->save();
+
+            if (isset($data['finalPoint'])) {
+                DB::table('ride_track_points')->insertOrIgnore([[
+                    'client_point_id' => 'final_' . $ride->id,
+                    'ride_id' => $ride->id,
+                    'latitude' => (float) $data['finalPoint']['lat'],
+                    'longitude' => (float) $data['finalPoint']['lng'],
+                    'recorded_at' => now(),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]]);
+            }
+        });
+
+        $ride = $ride->fresh();
+
+        $this->publishTripEvent($ride, 'trip.completed', [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'status' => 'completed',
+            'distanceKm' => $ride->actual_distance_km,
+            'durationSec' => $ride->actual_duration_sec,
+            'fareAmount' => $ride->fare_amount,
+            'driverEarnings' => $ride->driver_earnings,
+            'commissionAmount' => $ride->commission_amount,
+            'completedAt' => optional($ride->completed_at)->toISOString(),
+        ]);
+
+        return response()->json([
+            'data' => $ride->toApiArray(),
+            'fare' => $breakdown,
+        ]);
+    }
+
+    /**
+     * The driver's currently open trip, used for crash / restart recovery.
+     */
+    public function active(Request $request): JsonResponse
+    {
+        $driver = $request->attributes->get('driver');
+        if (! $driver) {
+            return response()->json(['ok' => false, 'message' => 'Authentication required.'], 401);
+        }
+
+        $ride = Ride::where('driver_id', $driver->id)
+            ->whereIn('status', ['accepted', 'in_progress'])
+            ->orderByDesc('created_at')
+            ->first();
+
+        if (! $ride) {
+            return response()->json(['data' => null, 'serverTime' => now()->toISOString()]);
+        }
+
+        return response()->json([
+            'data' => $ride->toApiArray(),
+            'trackPoints' => DB::table('ride_track_points')->where('ride_id', $ride->id)->count(),
+            'serverTime' => now()->toISOString(),
+        ]);
+    }
+
+    public function show(Request $request, string $rideId): JsonResponse
+    {
+        $ride = $this->driverRide($request, $rideId);
+        if ($ride instanceof JsonResponse) {
+            return $ride;
+        }
+
+        return response()->json([
+            'data' => $ride->toApiArray(),
+            'fare' => $ride->final_breakdown ?? $ride->fare_breakdown,
+            'trackPoints' => DB::table('ride_track_points')->where('ride_id', $ride->id)->count(),
+            'serverTime' => now()->toISOString(),
+        ]);
+    }
+
+    /**
+     * Resolves the ride owned by the authenticated driver.
+     *
+     * @return Ride|JsonResponse
+     */
+    private function driverRide(Request $request, string $rideId): Ride|JsonResponse
+    {
+        $driver = $request->attributes->get('driver');
+        if (! $driver) {
+            return response()->json(['ok' => false, 'message' => 'Authentication required.'], 401);
+        }
+
+        $ride = Ride::where('id', $rideId)->where('driver_id', $driver->id)->first();
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Trip not found.'], 404);
+        }
+
+        return $ride;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>|null  $timeline
+     * @return array<int, array<string, mixed>>
+     */
+    private function appendTimeline(?array $timeline, string $status, mixed $at): array
+    {
+        $timeline = is_array($timeline) ? $timeline : [];
+        $timeline[] = [
+            'status' => $status,
+            'timestamp' => $at instanceof \DateTimeInterface
+                ? \Illuminate\Support\Carbon::instance($at)->toISOString()
+                : now()->toISOString(),
+            'actor' => 'driver',
+        ];
+
+        return $timeline;
+    }
+
+    /**
+     * Best-effort realtime update. A missing key or network error must never
+     * fail the trip operation itself.
+     */
+    private function publishTripEvent(Ride $ride, string $event, array $payload): void
+    {
+        try {
+            $ably = app(\App\Services\AblyService::class);
+            if (! $ably->enabled()) {
+                return;
+            }
+            $prefix = $ably->prefix();
+            $ably->publish($prefix . ':driver:' . $ride->driver_id, $event, $payload);
+            $ably->publish($prefix . ':dispatch', $event, $payload);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function fareConfig(?string $category, string $companyId): array

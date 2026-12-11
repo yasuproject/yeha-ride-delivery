@@ -125,4 +125,160 @@ class DriverTripApiTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('ok', false);
     }
+
+    private function booking(string $token = 'driver-trip-token'): Ride
+    {
+        $id = $this->withToken($token)
+            ->postJson('/api/v1/driver/trips', $this->payload())
+            ->assertCreated()
+            ->json('data.id');
+
+        return Ride::findOrFail($id);
+    }
+
+    public function test_start_track_and_complete_are_idempotent_and_server_authoritative(): void
+    {
+        $this->driver();
+
+        $ride = $this->booking();
+
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/start")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'in_progress');
+
+        $startedAt = $ride->fresh()->started_at;
+        $this->assertNotNull($startedAt);
+
+        // A repeated start never resets the real start clock.
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/start")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'in_progress');
+        $this->assertEquals($startedAt, $ride->fresh()->started_at);
+
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/trips/active')
+            ->assertOk()
+            ->assertJsonPath('data.id', $ride->id);
+
+        $points = [
+            [
+                'id' => 'pt-one',
+                'lat' => 13.4968,
+                'lng' => 39.4754,
+                'accuracy' => 8,
+                'recordedAt' => now()->toISOString(),
+            ],
+            [
+                'id' => 'pt-two',
+                'lat' => 13.4972,
+                'lng' => 39.4759,
+                'accuracy' => 9,
+                'recordedAt' => now()->addSeconds(5)->toISOString(),
+            ],
+        ];
+
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/track", [
+                'points' => $points,
+                'distanceKm' => 1.7,
+                'durationSec' => 5,
+            ])
+            ->assertOk()
+            ->assertJsonPath('received', 2)
+            ->assertJsonPath('totalPoints', 2)
+            ->assertJsonPath('distanceKm', 1.7);
+
+        // Replaying the exact same batch must not duplicate the route.
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/track", [
+                'points' => $points,
+                'distanceKm' => 1.7,
+                'durationSec' => 5,
+            ])
+            ->assertOk()
+            ->assertJsonPath('totalPoints', 2);
+
+        // Pretend the trip really lasted ~6 minutes; the server guard trusts
+        // the wall clock but never a wildly larger device timer.
+        $ride->started_at = now()->subMinutes(6);
+        $ride->save();
+
+        $completion = $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/complete", [
+                'distanceKm' => 1.7,
+                'durationSec' => 350,
+                'finalPoint' => ['lat' => 13.4973, 'lng' => 39.4760],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed')
+            ->assertJsonPath('fare.fareAmount', 216)
+            ->assertJsonPath('fare.commissionAmount', 32.4)
+            ->assertJsonPath('fare.driverEarnings', 183.6);
+
+        $this->assertSame(216.0, (float) $completion->json('data.fareAmount'));
+        $this->assertNotNull($ride->fresh()->completed_at);
+        $this->assertSame(1.7, (float) $ride->fresh()->actual_distance_km);
+
+        // Completing twice returns the stored breakdown, never charges again.
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/complete", [
+                'distanceKm' => 99,
+                'durationSec' => 99999,
+            ])
+            ->assertOk()
+            ->assertJsonPath('duplicate', true)
+            ->assertJsonPath('fare.fareAmount', 216);
+
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/trips/active')
+            ->assertOk()
+            ->assertJsonPath('data', null);
+    }
+
+    public function test_a_second_trip_cannot_start_while_one_is_in_progress(): void
+    {
+        $this->driver();
+        $first = $this->booking();
+
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$first->id}/start")
+            ->assertOk();
+
+        $second = $this->booking();
+
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$second->id}/start")
+            ->assertStatus(409);
+    }
+
+    public function test_trip_endpoints_require_the_owning_driver(): void
+    {
+        $this->driver();
+        $ride = $this->booking();
+
+        $other = Driver::create([
+            'id' => 'drv_trip_other_' . uniqid(),
+            'company_id' => 'comp_yeha',
+            'name' => 'Other Driver',
+            'first_name' => 'Other',
+            'last_name' => 'Driver',
+            'phone' => '+251911000098',
+            'vehicle_model' => 'Toyota Corolla',
+            'vehicle_color' => 'White',
+            'plate_number' => 'TG-3-T0098',
+            'vehicle_type' => 'sedan',
+            'availability' => 'online',
+            'verification_status' => 'approved',
+            'api_token_hash' => hash('sha256', 'other-token'),
+        ]);
+
+        $this->withToken('other-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/start")
+            ->assertNotFound();
+
+        $this->assertNotNull($other);
+        $this->assertNull($ride->fresh()->started_at);
+    }
 }

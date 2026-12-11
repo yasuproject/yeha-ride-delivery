@@ -53,6 +53,11 @@ Route::prefix('v1')->group(function () {
     // per-driver bearer token issued by public login, not staff sanctum.
     Route::middleware('driver.token')->prefix('driver')->group(function () {
         Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
+        Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
+        Route::get('trips/{ride}', [DriverTripController::class, 'show'])->middleware('throttle:120,1');
+        Route::post('trips/{ride}/start', [DriverTripController::class, 'start'])->middleware('throttle:60,1');
+        Route::post('trips/{ride}/track', [DriverTripController::class, 'track'])->middleware('throttle:240,1');
+        Route::post('trips/{ride}/complete', [DriverTripController::class, 'complete'])->middleware('throttle:30,1');
 
         Route::get('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'show']);
         Route::post('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'update']);
