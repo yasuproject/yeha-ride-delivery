@@ -325,6 +325,78 @@ class DriverTripApiTest extends TestCase
             ->assertStatus(401);
     }
 
+    public function test_a_new_passenger_phone_is_saved_and_reused(): void
+    {
+        $this->driver();
+
+        $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/passengers', [
+                'name' => 'Selam Girma',
+                'phone' => '0922334455',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('created', true)
+            ->assertJsonPath('data.name', 'Selam Girma')
+            ->assertJsonPath('data.phone', '+251922334455');
+
+        $this->assertDatabaseHas('passengers', [
+            'name' => 'Selam Girma',
+            'phone' => '+251922334455',
+        ]);
+
+        // Saving the same number again returns the stored record, no duplicate.
+        $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/passengers', [
+                'name' => 'Selam Girma',
+                'phone' => '+251 922 33 44 55',
+            ])
+            ->assertOk()
+            ->assertJsonPath('created', false);
+
+        $this->assertSame(
+            1,
+            \App\Models\Passenger::where('phone', '+251922334455')->count()
+        );
+
+        // The saved passenger is instantly findable on the next trip.
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/passengers/lookup?phone=0922334455')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Selam Girma');
+    }
+
+    public function test_saving_a_passenger_requires_a_driver_token(): void
+    {
+        $this->postJson('/api/v1/driver/passengers', [
+            'name' => 'Selam Girma',
+            'phone' => '0922334455',
+        ])->assertStatus(401);
+    }
+
+    public function test_a_booking_saves_a_new_passenger_when_the_phone_is_unknown(): void
+    {
+        $this->driver();
+
+        $response = $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/trips', $this->payload([
+                'passengerName' => 'New Rider',
+                'passengerPhone' => '0933445566',
+            ]))
+            ->assertCreated()
+            ->assertJsonPath('passenger.name', 'New Rider')
+            ->assertJsonPath('passenger.phone', '+251933445566');
+
+        $this->assertNotEmpty($response->json('passenger.id'));
+        $this->assertSame(
+            $response->json('passenger.id'),
+            Ride::firstWhere('passenger_phone', '+251933445566')->passenger_id
+        );
+        $this->assertDatabaseHas('passengers', [
+            'name' => 'New Rider',
+            'phone' => '+251933445566',
+        ]);
+    }
+
     public function test_a_booking_links_to_the_matching_passenger_record(): void
     {
         $this->driver();

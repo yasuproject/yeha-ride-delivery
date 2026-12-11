@@ -61,7 +61,7 @@ class DriverTripController extends Controller
             ], 422);
         }
 
-        $passenger = $this->resolvePassenger($phone, $driver->company_id);
+        $passenger = $this->resolvePassenger($phone, $driver->company_id, $data['passengerName']);
 
         $existing = Ride::where('client_request_id', $data['requestId'])
             ->where('driver_id', $driver->id)
@@ -478,11 +478,12 @@ class DriverTripController extends Controller
 
     /**
      * Finds the company passenger record for a booked phone number so the trip
-     * is linked to the real customer and can show their avatar / rating.
+     * is linked to the real customer and can show their avatar / rating. A new
+     * passenger typed by the driver is saved automatically and reused later.
      */
-    private function resolvePassenger(string $phone, ?string $companyId): ?Passenger
+    private function resolvePassenger(string $phone, ?string $companyId, string $name): ?Passenger
     {
-        return Passenger::query()
+        $existing = Passenger::query()
             ->where('phone', $phone)
             ->when($companyId, function ($query) use ($companyId) {
                 $query->where(function ($q) use ($companyId) {
@@ -491,6 +492,42 @@ class DriverTripController extends Controller
             })
             ->orderByDesc('total_rides')
             ->first();
+
+        if ($existing) {
+            return $existing;
+        }
+
+        $name = trim((string) preg_replace('/\s+/', ' ', $name));
+        if ($name === '') {
+            return null;
+        }
+
+        $company = $companyId ?: Company::query()->orderBy('id')->value('id');
+        if (! $company) {
+            return null;
+        }
+
+        try {
+            return Passenger::create([
+                'id' => 'pas_' . Str::lower(Str::random(10)),
+                'company_id' => $company,
+                'name' => $name,
+                'phone' => $phone,
+                'email' => null,
+                'status' => 'active',
+                'total_rides' => 0,
+                'wallet_balance' => 0,
+                'rating' => 5.0,
+                'complaints_count' => 0,
+                'notes' => '',
+            ]);
+        } catch (\Throwable) {
+            // A concurrent request may have saved the number first.
+            return Passenger::query()
+                ->where('phone', $phone)
+                ->orderByDesc('total_rides')
+                ->first();
+        }
     }
 
     /**

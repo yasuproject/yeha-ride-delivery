@@ -7,6 +7,7 @@ use App\Models\Passenger;
 use App\Support\EthiopianPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Passenger lookup for the driver app.
@@ -89,6 +90,93 @@ class DriverPassengerController extends Controller
                 ->map(fn (Passenger $passenger) => $this->publicPassenger($passenger))
                 ->values(),
         ]);
+    }
+
+    /**
+     * Saves a passenger the driver typed in the app when the phone number is
+     * not in the company database yet. The record is scoped to the driver's
+     * company and can be reused instantly by phone or name on later trips.
+     */
+    public function store(Request $request): JsonResponse
+    {
+        $driver = $request->attributes->get('driver');
+        if (! $driver) {
+            return response()->json(['ok' => false, 'message' => 'Authentication required.'], 401);
+        }
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'phone' => ['required', 'string', 'max:30'],
+        ]);
+
+        $phone = EthiopianPhone::normalize($data['phone']);
+        if ($phone === null) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Enter a valid Ethiopian mobile number.',
+                'errors' => ['phone' => ['Enter a valid Ethiopian mobile number.']],
+            ], 422);
+        }
+
+        $name = trim((string) preg_replace('/\s+/', ' ', $data['name']));
+        if ($name === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'The passenger name is required.',
+                'errors' => ['name' => ['The passenger name is required.']],
+            ], 422);
+        }
+
+        $companyId = $driver->company_id ?: 'comp_yeha';
+
+        $passenger = $this->findPassenger($phone, $companyId);
+        if ($passenger) {
+            return response()->json([
+                'data' => $this->publicPassenger($passenger),
+                'created' => false,
+            ]);
+        }
+
+        try {
+            $passenger = Passenger::create([
+                'id' => 'pas_' . Str::lower(Str::random(10)),
+                'company_id' => $companyId,
+                'name' => $name,
+                'phone' => $phone,
+                'email' => null,
+                'status' => 'active',
+                'total_rides' => 0,
+                'wallet_balance' => 0,
+                'rating' => 5.0,
+                'complaints_count' => 0,
+                'notes' => '',
+            ]);
+        } catch (\Throwable) {
+            // A concurrent request may have saved the same phone already.
+            $passenger = $this->findPassenger($phone, $companyId);
+            if (! $passenger) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Could not save the passenger.',
+                ], 500);
+            }
+        }
+
+        return response()->json([
+            'data' => $this->publicPassenger($passenger),
+            'created' => true,
+        ], 201);
+    }
+
+    private function findPassenger(string $phone, string $companyId): ?Passenger
+    {
+        return Passenger::query()
+            ->where('phone', $phone)
+            ->where(function ($query) use ($companyId) {
+                $query->where('company_id', $companyId)->orWhereNull('company_id');
+            })
+            ->orderByDesc('total_rides')
+            ->first();
     }
 
     /**

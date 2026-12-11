@@ -57,6 +57,8 @@ Route::prefix('v1')->group(function () {
         Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
         Route::get('passengers/lookup', [DriverPassengerController::class, 'lookup'])
             ->middleware('throttle:120,1');
+        Route::post('passengers', [DriverPassengerController::class, 'store'])
+            ->middleware('throttle:60,1');
         Route::get('trips/{ride}', [DriverTripController::class, 'show'])->middleware('throttle:120,1');
         Route::post('trips/{ride}/start', [DriverTripController::class, 'start'])->middleware('throttle:60,1');
         Route::post('trips/{ride}/track', [DriverTripController::class, 'track'])->middleware('throttle:240,1');
