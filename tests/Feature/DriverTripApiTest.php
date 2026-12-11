@@ -365,6 +365,36 @@ class DriverTripApiTest extends TestCase
             ->assertJsonPath('data.0.name', 'Selam Girma');
     }
 
+    public function test_saving_an_existing_phone_updates_the_typed_name(): void
+    {
+        $this->driver();
+
+        $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/passengers', [
+                'name' => 'Selam G',
+                'phone' => '0922334455',
+            ])
+            ->assertCreated();
+
+        $this->withToken('driver-trip-token')
+            ->postJson('/api/v1/driver/passengers', [
+                'name' => 'Selam Girma',
+                'phone' => '0922334455',
+            ])
+            ->assertOk()
+            ->assertJsonPath('created', false)
+            ->assertJsonPath('data.name', 'Selam Girma');
+
+        $this->assertSame(
+            1,
+            \App\Models\Passenger::where('phone', '+251922334455')->count()
+        );
+        $this->assertSame(
+            'Selam Girma',
+            \App\Models\Passenger::where('phone', '+251922334455')->value('name')
+        );
+    }
+
     public function test_saving_a_passenger_requires_a_driver_token(): void
     {
         $this->postJson('/api/v1/driver/passengers', [

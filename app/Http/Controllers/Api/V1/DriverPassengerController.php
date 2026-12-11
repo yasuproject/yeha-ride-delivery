@@ -131,6 +131,14 @@ class DriverPassengerController extends Controller
 
         $passenger = $this->findPassenger($phone, $companyId);
         if ($passenger) {
+            // The driver may still be typing the name when the first save
+            // lands, so keep the most recent spelling instead of returning a
+            // half-typed name forever.
+            if ($passenger->name !== $name) {
+                $passenger->name = $name;
+                $passenger->save();
+            }
+
             return response()->json([
                 'data' => $this->publicPassenger($passenger),
                 'created' => false,
