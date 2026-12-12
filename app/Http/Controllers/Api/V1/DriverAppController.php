@@ -19,6 +19,11 @@ use Illuminate\Support\Str;
 
 class DriverAppController extends Controller
 {
+    public function summary(Request $request): JsonResponse
+    {
+        return $this->bootstrap($request);
+    }
+
     public function bootstrap(Request $request): JsonResponse
     {
         $driver = $request->attributes->get('driver');
@@ -54,9 +59,50 @@ class DriverAppController extends Controller
         $vehicles = DriverVehicle::where('driver_id', $driverId)->orderByDesc('is_active')->orderByDesc('created_at')->get();
         $tickets = DriverSupportTicket::with('messages')->where('driver_id', $driverId)->orderByDesc('created_at')->limit(50)->get();
 
+        $totalEarnings = (float) $completedRides->sum('driver_earnings') + (float) $completedDeliveries->sum('fee_amount');
+        $totalDistanceKm = (float) $completedRides->sum('distance_km') + (float) $completedDeliveries->sum('distance_km');
+        $totalTrips = $completedRides->count() + $completedDeliveries->count();
+        $todayTrips = $completedRides->filter(fn ($r) => optional($r->created_at)->toDateString() === $today)->count()
+            + $completedDeliveries->filter(fn ($d) => optional($d->created_at)->toDateString() === $today)->count();
+        $cancelledRides = $rides->where('status', 'cancelled')->count();
+        $acceptanceRate = $rides->count() > 0 ? round(($completedRides->count() + $rides->where('status', 'in_progress')->count()) / max(1, $rides->count()), 2) : 1.0;
+        $cancellationRate = $rides->count() > 0 ? round($cancelledRides / max(1, $rides->count()), 2) : 0.0;
+        $daily = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $day = now()->subDays($i)->toDateString();
+            $dayEarnings = $completedRides->filter(fn ($r) => optional($r->created_at)->toDateString() === $day)->sum('driver_earnings')
+                + $completedDeliveries->filter(fn ($d) => optional($d->created_at)->toDateString() === $day)->sum('fee_amount');
+            $dayTrips = $completedRides->filter(fn ($r) => optional($r->created_at)->toDateString() === $day)->count()
+                + $completedDeliveries->filter(fn ($d) => optional($d->created_at)->toDateString() === $day)->count();
+            $daily[] = [
+                'date' => $day,
+                'label' => now()->subDays($i)->format('D'),
+                'earnings' => round((float) $dayEarnings, 2),
+                'trips' => $dayTrips,
+            ];
+        }
+        $recentTrips = $rides->take(5)->map(fn ($r) => $r->toApiArray())->values();
+
         return response()->json([
             'data' => [
                 'driver' => $driver->fresh()->toApiArray(),
+                'summary' => [
+                    'todayEarnings' => round((float) $todayEarnings, 2),
+                    'todayTrips' => $todayTrips,
+                    'totalEarnings' => round($totalEarnings, 2),
+                    'totalDistanceKm' => round($totalDistanceKm, 2),
+                    'totalTrips' => $totalTrips,
+                    'weekEarnings' => round((float) $weekEarnings, 2),
+                    'monthEarnings' => round((float) $monthEarnings, 2),
+                    'rating' => (float) ($driver->rating ?? 5),
+                    'completionRate' => $rides->count() > 0 ? round($completedRides->count() / max(1, $rides->count()), 2) : 1.0,
+                    'acceptanceRate' => $acceptanceRate,
+                    'cancellationRate' => $cancellationRate,
+                ],
+                'performance' => [
+                    'daily' => $daily,
+                ],
+                'recentTrips' => $recentTrips,
                 'earnings' => [
                     'today' => round((float) $todayEarnings, 2),
                     'week' => round((float) $weekEarnings, 2),
@@ -64,18 +110,18 @@ class DriverAppController extends Controller
                     'trips' => $completedRides->count(),
                     'deliveries' => $completedDeliveries->count(),
                     'washes' => 0,
-                    'km' => round((float) $completedRides->sum('distance_km') + (float) $completedDeliveries->sum('distance_km'), 2),
+                    'km' => round($totalDistanceKm, 2),
                     'onlineHours' => 0,
                     'rating' => (float) ($driver->rating ?? 5),
-                    'acceptanceRate' => 1.0,
-                    'cancellationRate' => 0.0,
+                    'acceptanceRate' => $acceptanceRate,
+                    'cancellationRate' => $cancellationRate,
                     'completionRate' => $rides->count() > 0 ? round($completedRides->count() / max(1, $rides->count()), 2) : 1.0,
                 ],
                 'wallet' => [
                     'available' => round((float) ($driver->wallet_balance ?? 0), 2),
                     'pending' => round((float) PayoutRequest::where('driver_id', $driverId)->where('status', 'pending')->sum('amount'), 2),
                     'cashCollected' => round((float) $completedRides->where('payment_method', 'cash')->sum('fare_amount'), 2),
-                    'lifetime' => round((float) $completedRides->sum('driver_earnings') + (float) $completedDeliveries->sum('fee_amount'), 2),
+                    'lifetime' => round($totalEarnings, 2),
                     'currency' => 'ETB',
                 ],
                 'transactions' => $txns->map(fn ($t) => $t->toApiArray())->values(),

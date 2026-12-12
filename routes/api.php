@@ -72,6 +72,7 @@ Route::prefix('v1')->group(function () {
 
         // Driver app data (production; DB-backed)
         Route::get('bootstrap', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'bootstrap']);
+        Route::get('summary', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'summary']);
         Route::get('notifications', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'notifications']);
         Route::post('notifications/{id}/read', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'markNotificationRead']);
         Route::post('notifications/read-all', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'markAllNotificationsRead']);
