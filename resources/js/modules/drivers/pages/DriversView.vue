@@ -100,7 +100,10 @@ const columns = computed(() => [
   { key: 'vehicle', label: t('drivers.vehicle'), sortable: true },
   { key: 'availability', label: t('app.filter'), sortable: true },
   { key: 'verificationStatus', label: t('drivers.verification'), sortable: true },
-  { key: 'rating', label: t('drivers.rating'), align: 'right', sortable: true },
+  { key: 'totalTrips', label: 'Trips', align: 'right', sortable: true },
+  { key: 'totalDistanceKm', label: 'Total Distance (km)', align: 'right', sortable: true },
+  { key: 'driverEarnings', label: 'Driver Earnings', align: 'right', sortable: true },
+  { key: 'companyEarnings', label: 'Company Earnings', align: 'right', sortable: true },
   { key: 'walletBalance', label: t('drivers.wallet'), align: 'right', sortable: true },
 ]);
 
@@ -311,8 +314,24 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
         </span>
       </template>
 
+      <template #cell-totalTrips="{ row }">
+        <span class="font-semibold tabular-nums">{{ Number(row.totalTrips || 0) }}</span>
+      </template>
+
+      <template #cell-totalDistanceKm="{ row }">
+        <span class="font-semibold tabular-nums">{{ Number(row.totalDistanceKm || 0).toFixed(2) }}</span>
+      </template>
+
+      <template #cell-driverEarnings="{ row }">
+        <span class="font-semibold tabular-nums">{{ formatCurrency(Number(row.driverEarnings || 0), tenantStore.branding.currency) }}</span>
+      </template>
+
+      <template #cell-companyEarnings="{ row }">
+        <span class="font-semibold tabular-nums">{{ formatCurrency(Number(row.companyEarnings || 0), tenantStore.branding.currency) }}</span>
+      </template>
+
       <template #cell-walletBalance="{ row }">
-        <span class="font-semibold">{{ formatCurrency(row.walletBalance, tenantStore.branding.currency) }}</span>
+        <span class="font-semibold tabular-nums">{{ formatCurrency(Number(row.walletBalance || 0), tenantStore.branding.currency) }}</span>
       </template>
     </DataTable>
 
@@ -336,12 +355,15 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
         </div>
 
         <div class="grid grid-cols-2 gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Status</div><div class="mt-1"><StatusLabel :status="selectedDriver.verificationStatus" /></div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Status</div><div class="mt-1"><StatusLabel :status="selectedDriver.verificationStatus || 'pending'" /></div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Availability</div><div class="mt-1 font-semibold capitalize">{{ selectedDriver.availability || 'offline' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.earnings') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(selectedDriver.earningsToday, tenantStore.branding.currency) }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.wallet') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(selectedDriver.walletBalance, tenantStore.branding.currency) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Total Distance (km)</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalDistanceKm || 0).toFixed(2) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.driverEarnings || 0), tenantStore.branding.currency) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Company Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.companyEarnings || 0), tenantStore.branding.currency) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.wallet') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.walletBalance || 0), tenantStore.branding.currency) }}</div></div>
         </div>
 
         <div>
@@ -374,11 +396,32 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
         </div>
 
         <div class="flex flex-wrap gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'approved')" class="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">{{ t('app.approve') }}</button>
-          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'rejected')" class="rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300">{{ t('app.reject') }}</button>
-          <button v-if="authStore.can('drivers', 'approve')" type="button" @click="handleVerification(selectedDriver, 'suspended')" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:text-white">{{ t('app.suspend') }}</button>
-          <button type="button" @click="startEdit(selectedDriver)" class="rounded-lg border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 dark:text-amber-300">Edit</button>
-          <button type="button" @click="deleteDriver(selectedDriver)" class="rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
+          <button
+            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'approved'"
+            type="button"
+            @click="handleVerification(selectedDriver, 'approved')"
+            class="min-w-[110px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+          >{{ t('app.approve') }}</button>
+          <button
+            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'rejected'"
+            type="button"
+            @click="handleVerification(selectedDriver, 'rejected')"
+            class="min-w-[110px] rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300"
+          >{{ t('app.reject') }}</button>
+          <button
+            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'suspended'"
+            type="button"
+            @click="handleVerification(selectedDriver, 'suspended')"
+            class="min-w-[110px] rounded-lg border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-500 dark:text-amber-300"
+          >{{ t('app.suspend') }}</button>
+          <button
+            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'pending'"
+            type="button"
+            @click="handleVerification(selectedDriver, 'pending')"
+            class="min-w-[110px] rounded-lg border border-neutral-400 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-600 dark:text-white"
+          >Pending</button>
+          <button type="button" @click="startEdit(selectedDriver)" class="min-w-[110px] rounded-lg border border-sky-400 px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 dark:text-sky-300">Edit</button>
+          <button type="button" @click="deleteDriver(selectedDriver)" class="min-w-[110px] rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
         </div>
       </div>
     </SlideDrawer>

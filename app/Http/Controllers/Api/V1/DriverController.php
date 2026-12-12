@@ -8,6 +8,7 @@ use App\Rules\EthiopianPhone;
 use App\Services\SmsEthiopiaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -24,11 +25,58 @@ class DriverController extends Controller
             }
         }
 
+        $drivers = $query->get();
+        $ids = $drivers->pluck('id')->all();
+
+        $stats = collect();
+        if (!empty($ids)) {
+            $stats = \App\Models\Ride::query()
+                ->select('driver_id')
+                ->selectRaw("COUNT(*) as total_trips")
+                ->selectRaw("COALESCE(SUM(COALESCE(actual_distance_km, distance_km, 0)), 0) as total_distance_km")
+                ->selectRaw("COALESCE(SUM(COALESCE(driver_earnings, 0)), 0) as driver_earnings")
+                ->selectRaw("COALESCE(SUM(COALESCE(commission_amount, 0)), 0) as company_earnings")
+                ->whereIn('driver_id', $ids)
+                ->where('status', 'completed')
+                ->groupBy('driver_id')
+                ->get()
+                ->keyBy('driver_id');
+        }
+
         return response()->json([
-            'data' => $query->get()->map(fn (Driver $driver) => $driver->toApiArray()),
+            'data' => $drivers->map(function (Driver $driver) use ($stats) {
+                $row = $stats->get($driver->id);
+                $payload = $driver->toApiArray();
+                $payload['walletBalance'] = (float) ($payload['walletBalance'] ?? 0);
+                $payload['totalTrips'] = (int) ($row->total_trips ?? 0);
+                $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
+                $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
+                $payload['companyEarnings'] = round((float) ($row->company_earnings ?? 0), 2);
+                return $payload;
+            }),
         ]);
     }
 
+
+    private function driverPayload(Driver $driver): array
+    {
+        $row = \App\Models\Ride::query()
+            ->selectRaw("COUNT(*) as total_trips")
+            ->selectRaw("COALESCE(SUM(COALESCE(actual_distance_km, distance_km, 0)), 0) as total_distance_km")
+            ->selectRaw("COALESCE(SUM(COALESCE(driver_earnings, 0)), 0) as driver_earnings")
+            ->selectRaw("COALESCE(SUM(COALESCE(commission_amount, 0)), 0) as company_earnings")
+            ->where('driver_id', $driver->id)
+            ->where('status', 'completed')
+            ->first();
+
+        $payload = $driver->toApiArray();
+        $payload['walletBalance'] = (float) ($payload['walletBalance'] ?? 0);
+        $payload['totalTrips'] = (int) ($row->total_trips ?? 0);
+        $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
+        $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
+        $payload['companyEarnings'] = round((float) ($row->company_earnings ?? 0), 2);
+        return $payload;
+    }
     public function store(Request $request): JsonResponse
     {
         // Normalize phone before validation (supports 09..., 9..., +2510..., etc.)
@@ -118,7 +166,7 @@ class DriverController extends Controller
             'documents' => $data['documents'] ?? [],
         ]);
 
-        return response()->json($driver->toApiArray(), 201);
+        return response()->json($this->driverPayload($driver), 201);
     }
 
     public function updateVerification(Request $request, string $id): JsonResponse
@@ -147,7 +195,7 @@ class DriverController extends Controller
             app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
         }
 
-        return response()->json($driver->toApiArray());
+        return response()->json($this->driverPayload($driver));
     }
 
     public function updateAvailability(Request $request, string $id): JsonResponse
@@ -161,7 +209,7 @@ class DriverController extends Controller
         $driver->last_location_at = now();
         $driver->save();
 
-        return response()->json($driver->fresh()->toApiArray());
+        return response()->json($this->driverPayload($driver->fresh()));
     }
 
     public function update(Request $request, string $id): JsonResponse
@@ -205,7 +253,7 @@ class DriverController extends Controller
         if ($full !== '') $driver->name = $full;
         $driver->save();
 
-        return response()->json($driver->fresh()->toApiArray());
+        return response()->json($this->driverPayload($driver->fresh()));
     }
 
     public function destroy(string $id): JsonResponse
