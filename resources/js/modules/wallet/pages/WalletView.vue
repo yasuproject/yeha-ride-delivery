@@ -68,14 +68,26 @@ async function loadAll() {
 }
 
 async function approve(r) {
-  try { await walletService.approve(r.id); toast.success('Recharge approved'); await loadAll(); }
-  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Approval failed'); }
+  try {
+    const updated = await walletService.approve(r.id);
+    recharges.value = recharges.value.map(x => x.id === r.id ? { ...x, ...(updated || {}), status: 'APPROVED' } : x);
+    if (selectedRecharge.value?.id === r.id) selectedRecharge.value = { ...selectedRecharge.value, ...(updated || {}), status: 'APPROVED' };
+    toast.success('Recharge approved');
+    walletService.overview().then(o => overview.value = o || overview.value).catch(() => {});
+    walletService.drivers().then(d => drivers.value = d || drivers.value).catch(() => {});
+  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Approval failed'); }
 }
 function openReject(r) { selectedRecharge.value = r; rejectReason.value=''; rejectOpen.value=true; }
 async function submitReject() {
   if (!rejectReason.value.trim()) return toast.error('Rejection reason is required');
-  try { await walletService.reject(selectedRecharge.value.id, rejectReason.value.trim()); toast.success('Recharge rejected'); rejectOpen.value=false; await loadAll(); }
-  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Reject failed'); }
+  try {
+    const updated = await walletService.reject(selectedRecharge.value.id, rejectReason.value.trim());
+    const reason = rejectReason.value.trim();
+    recharges.value = recharges.value.map(x => x.id === selectedRecharge.value.id ? { ...x, ...(updated || {}), status: 'REJECTED', rejectionReason: reason } : x);
+    if (selectedRecharge.value) selectedRecharge.value = { ...selectedRecharge.value, ...(updated || {}), status: 'REJECTED', rejectionReason: reason };
+    toast.success('Recharge rejected'); rejectOpen.value=false;
+    walletService.overview().then(o => overview.value = o || overview.value).catch(() => {});
+  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Reject failed'); }
 }
 
 function openBank(bank=null) {
