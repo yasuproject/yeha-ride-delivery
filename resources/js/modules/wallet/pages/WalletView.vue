@@ -94,12 +94,15 @@ async function removeBank(bank) {
   try { await walletService.deleteBank(bank.id); toast.success('Bank deleted'); await loadAll(); }
   catch (e) { toast.error(e?.response?.data?.message || e.message || 'Delete failed'); }
 }
+async function toggleBank(bank) {
+  try { await walletService.updateBank(bank.id, { isActive: !bank.isActive }); toast.success(bank.isActive ? 'Bank deactivated' : 'Bank activated'); await loadAll(); }
+  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Update failed'); }
+}
 async function saveSettings() {
   try {
     await walletService.updateSettings({
       minimumRechargeAmount:Number(settings.value.minimumRechargeAmount||0),
       minimumTripWalletBalance:Number(settings.value.minimumTripWalletBalance||0),
-      companyCommissionPercentage:Number(settings.value.companyCommissionPercentage||0),
       lowBalanceWarning:Number(settings.value.lowBalanceWarning||0),
       walletEnabled:!!settings.value.walletEnabled,
       automaticCommissionDeduction:!!settings.value.automaticCommissionDeduction,
@@ -155,7 +158,9 @@ onMounted(loadAll);
     <div v-if="tab==='banks'" class="space-y-3">
       <div class="flex justify-end"><button class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-amber-300 dark:bg-amber-400 dark:text-neutral-950" @click="openBank()">Add bank</button></div>
       <DataTable :columns="[{key:'bankName',label:'Bank name'},{key:'accountHolderName',label:'Account holder'},{key:'accountNumber',label:'Account number'},{key:'isActive',label:'Active'}]" :rows="banks" row-key="id">
-        <template #cell-isActive="{ row }">{{ row.isActive ? 'Yes' : 'No' }}</template>
+        <template #cell-isActive="{ row }">
+          <button class="rounded-full px-2 py-1 text-xs font-bold" :class="row.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-neutral-200 text-neutral-700'" @click="toggleBank(row)">{{ row.isActive ? 'Active' : 'Inactive' }}</button>
+        </template>
         <template #actions="{ row }">
           <div class="flex gap-2">
             <button class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-bold" @click="openBank(row)">Edit</button>
@@ -169,7 +174,6 @@ onMounted(loadAll);
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label class="text-sm">Minimum recharge (ETB)<input v-model="settings.minimumRechargeAmount" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="text-sm">Minimum trip wallet balance (ETB)<input v-model="settings.minimumTripWalletBalance" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
-        <label class="text-sm">Commission percent (%)<input v-model="settings.companyCommissionPercentage" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="text-sm">Low balance warning (ETB)<input v-model="settings.lowBalanceWarning" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
       </div>
       <div class="flex flex-wrap gap-4 text-sm">
