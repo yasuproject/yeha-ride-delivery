@@ -23,7 +23,8 @@ const rejectReason = ref('');
 const selectedRecharge = ref(null);
 const bankFormOpen = ref(false);
 const editingBank = ref(null);
-const bankForm = ref({ bankName:'', accountHolderName:'', accountNumber:'', paymentInstructions:'', logoUrl:'', isActive:true, displayOrder:0 });
+const bankForm = ref({ bankName:'', accountHolderName:'', accountNumber:'', isActive:true });
+const ethiopiaBanks = ['Commercial Bank of Ethiopia','Awash Bank','Bank of Abyssinia','Dashen Bank','Cooperative Bank of Oromia','Hibret Bank','Wegagen Bank','Nib International Bank','Zemen Bank','Telebirr'];
 
 const rechargeCols = [
   { key:'driverName', label:'Driver' },
@@ -78,7 +79,7 @@ async function submitReject() {
 
 function openBank(bank=null) {
   editingBank.value = bank;
-  bankForm.value = bank ? { bankName:bank.bankName||'', accountHolderName:bank.accountHolderName||'', accountNumber:bank.accountNumber||'', paymentInstructions:bank.paymentInstructions||'', logoUrl:bank.logoUrl||'', isActive:!!bank.isActive, displayOrder:Number(bank.displayOrder||0) } : { bankName:'', accountHolderName:'', accountNumber:'', paymentInstructions:'', logoUrl:'', isActive:true, displayOrder:0 };
+  bankForm.value = bank ? { bankName:bank.bankName||'', accountHolderName:bank.accountHolderName||'', accountNumber:bank.accountNumber||'', isActive:!!bank.isActive } : { bankName:'', accountHolderName:'', accountNumber:'', isActive:true };
   bankFormOpen.value = true;
 }
 async function saveBank() {
@@ -153,7 +154,7 @@ onMounted(loadAll);
 
     <div v-if="tab==='banks'" class="space-y-3">
       <div class="flex justify-end"><button class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-amber-300 dark:bg-amber-400 dark:text-neutral-950" @click="openBank()">Add bank</button></div>
-      <DataTable :columns="[{key:'bankName',label:'Bank'},{key:'accountHolderName',label:'Account holder'},{key:'accountNumber',label:'Account number'},{key:'isActive',label:'Active'},{key:'displayOrder',label:'Order',align:'right'}]" :rows="banks" row-key="id">
+      <DataTable :columns="[{key:'bankName',label:'Bank name'},{key:'accountHolderName',label:'Account holder'},{key:'accountNumber',label:'Account number'},{key:'isActive',label:'Active'}]" :rows="banks" row-key="id">
         <template #cell-isActive="{ row }">{{ row.isActive ? 'Yes' : 'No' }}</template>
         <template #actions="{ row }">
           <div class="flex gap-2">
@@ -205,12 +206,14 @@ onMounted(loadAll);
 
     <SlideDrawer :open="bankFormOpen" :title="editingBank ? 'Edit bank' : 'Add bank'" @close="bankFormOpen=false">
       <div class="space-y-3">
-        <label class="block text-sm">Bank name<input v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="block text-sm">Bank name
+          <select v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
+            <option value="">Select bank</option>
+            <option v-for="b in ethiopiaBanks" :key="b" :value="b">{{ b }}</option>
+          </select>
+        </label>
         <label class="block text-sm">Account holder<input v-model="bankForm.accountHolderName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="block text-sm">Account number<input v-model="bankForm.accountNumber" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
-        <label class="block text-sm">Instructions<textarea v-model="bankForm.paymentInstructions" rows="3" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950"></textarea></label>
-        <label class="block text-sm">Logo URL<input v-model="bankForm.logoUrl" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
-        <label class="block text-sm">Display order<input v-model="bankForm.displayOrder" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="bankForm.isActive" /> Active</label>
         <div class="flex gap-2"><button class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" @click="saveBank">Save</button><button class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold" @click="bankFormOpen=false">Cancel</button></div>
       </div>
