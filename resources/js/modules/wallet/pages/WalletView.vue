@@ -206,12 +206,7 @@ onMounted(loadAll);
 
     <SlideDrawer :open="bankFormOpen" :title="editingBank ? 'Edit bank' : 'Add bank'" @close="bankFormOpen=false">
       <div class="space-y-3">
-        <label class="block text-sm">Bank name
-          <select v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
-            <option value="">Select bank</option>
-            <option v-for="b in ethiopiaBanks" :key="b" :value="b">{{ b }}</option>
-          </select>
-        </label>
+        <label class="block text-sm">Bank name<input v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" placeholder="Enter bank name" /></label>
         <label class="block text-sm">Account holder<input v-model="bankForm.accountHolderName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="block text-sm">Account number<input v-model="bankForm.accountNumber" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="bankForm.isActive" /> Active</label>
