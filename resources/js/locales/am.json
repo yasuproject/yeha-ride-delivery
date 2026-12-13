@@ -55,7 +55,8 @@
     "auditLogs": "የኦዲት መዝገቦች",
     "logout": "ውጣ",
     "switchTenant": "ንቁ ኩባንያ",
-    "places": "ቦታዎች"
+    "places": "ቦታዎች",
+    "wallet": "Wallet"
   },
   "auth": {
     "welcomeBack": "ወደ ኦፕሬሽን ኮንሶል ይግቡ",
@@ -317,8 +318,8 @@
     "saveFailed": "ቦታውን ማስቀመጥ አልተቻለም።",
     "deleteFailed": "ቦታውን መሰረዝ አልተቻለም።",
     "confirmDelete": "ይህን ቦታ ይሰርዙ? ከመዳረሻ ምክሮች ይወገዳል።",
-"confirmDeleteTitle": "ቦታ ይሰርዙ?",
-"confirmDeleteMessage": "ይህ እርምጃ ሊመለስ አይችልም። ቦታው ከመዳረሻ ምክሮች ይወገዳል።",
+    "confirmDeleteTitle": "ቦታ ይሰርዙ?",
+    "confirmDeleteMessage": "ይህ እርምጃ ሊመለስ አይችልም። ቦታው ከመዳረሻ ምክሮች ይወገዳል።",
     "required": "ያስፈልጋል",
     "invalidCoordinate": "ትክክለኛ መጋጠሚያ ያስገቡ",
     "total": "ቦታዎች",

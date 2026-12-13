@@ -55,7 +55,8 @@
     "auditLogs": "Audit Logs",
     "logout": "Sign Out",
     "switchTenant": "Active Tenant",
-    "places": "Places"
+    "places": "Places",
+    "wallet": "Wallet"
   },
   "auth": {
     "welcomeBack": "Sign in to your operations console",
@@ -317,8 +318,8 @@
     "saveFailed": "Could not save the place.",
     "deleteFailed": "Could not delete the place.",
     "confirmDelete": "Delete this place? It will disappear from destination suggestions.",
-"confirmDeleteTitle": "Delete place?",
-"confirmDeleteMessage": "This action cannot be undone. The place will disappear from destination suggestions.",
+    "confirmDeleteTitle": "Delete place?",
+    "confirmDeleteMessage": "This action cannot be undone. The place will disappear from destination suggestions.",
     "required": "Required",
     "invalidCoordinate": "Enter a valid coordinate",
     "total": "places",

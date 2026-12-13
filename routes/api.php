@@ -15,6 +15,8 @@ use App\Http\Controllers\Api\V1\PlaceController;
 use App\Http\Controllers\Api\V1\RideController;
 use App\Http\Controllers\Api\V1\SettingController;
 use App\Http\Controllers\Api\V1\SupportController;
+use App\Http\Controllers\Api\V1\DriverWalletController;
+use App\Http\Controllers\Api\V1\AdminWalletController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -88,6 +90,14 @@ Route::prefix('v1')->group(function () {
         Route::get('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'getSettings']);
         Route::patch('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'updateSettings']);
         Route::post('payouts', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'requestPayout']);
+
+        // Driver wallet
+        Route::get('wallet', [DriverWalletController::class, 'show']);
+        Route::get('wallet/transactions', [DriverWalletController::class, 'transactions']);
+        Route::get('wallet/banks', [DriverWalletController::class, 'banks']);
+        Route::get('wallet/recharges', [DriverWalletController::class, 'recharges']);
+        Route::post('wallet/recharge', [DriverWalletController::class, 'recharge']);
+        Route::get('wallet/settings', [DriverWalletController::class, 'settings']);
     });
 
     // Same public place reads on the main API prefix so the driver app can use
@@ -153,6 +163,20 @@ Route::prefix('v1')->group(function () {
 
         // Fare management. Only authenticated staff can change pricing.
         Route::patch('fares/{category}', [FareController::class, 'update']);
+
+        // Wallet management (admin)
+        Route::get('admin/wallet/overview', [AdminWalletController::class, 'overview']);
+        Route::get('admin/wallet/recharges', [AdminWalletController::class, 'recharges']);
+        Route::post('admin/wallet/recharges/{id}/approve', [AdminWalletController::class, 'approve']);
+        Route::post('admin/wallet/recharges/{id}/reject', [AdminWalletController::class, 'reject']);
+        Route::get('admin/wallet/drivers', [AdminWalletController::class, 'driverWallets']);
+        Route::get('admin/wallet/transactions', [AdminWalletController::class, 'transactions']);
+        Route::get('admin/wallet/settings', [AdminWalletController::class, 'settings']);
+        Route::put('admin/wallet/settings', [AdminWalletController::class, 'updateSettings']);
+        Route::get('admin/wallet/banks', [AdminWalletController::class, 'banks']);
+        Route::post('admin/wallet/banks', [AdminWalletController::class, 'storeBank']);
+        Route::put('admin/wallet/banks/{id}', [AdminWalletController::class, 'updateBank']);
+        Route::delete('admin/wallet/banks/{id}', [AdminWalletController::class, 'deleteBank']);
 
         // RBAC, audit & settings
         Route::get('roles', [SettingController::class, 'roles']);

@@ -43,11 +43,17 @@ class DriverController extends Controller
                 ->keyBy('driver_id');
         }
 
+        $wallets = collect();
+        if (!empty($ids)) {
+            $wallets = \App\Models\DriverWallet::whereIn('driver_id', $ids)->get()->keyBy('driver_id');
+        }
+
         return response()->json([
-            'data' => $drivers->map(function (Driver $driver) use ($stats) {
+            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets) {
                 $row = $stats->get($driver->id);
+                $wallet = $wallets->get($driver->id);
                 $payload = $driver->toApiArray();
-                $payload['walletBalance'] = (float) ($payload['walletBalance'] ?? 0);
+                $payload['walletBalance'] = round((float) ($wallet->available_balance ?? $driver->wallet_balance ?? 0), 2);
                 $payload['totalTrips'] = (int) ($row->total_trips ?? 0);
                 $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
                 $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
@@ -68,9 +74,10 @@ class DriverController extends Controller
             ->where('driver_id', $driver->id)
             ->where('status', 'completed')
             ->first();
+        $wallet = \App\Models\DriverWallet::where('driver_id', $driver->id)->first();
 
         $payload = $driver->toApiArray();
-        $payload['walletBalance'] = (float) ($payload['walletBalance'] ?? 0);
+        $payload['walletBalance'] = round((float) ($wallet->available_balance ?? $driver->wallet_balance ?? 0), 2);
         $payload['totalTrips'] = (int) ($row->total_trips ?? 0);
         $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
         $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);

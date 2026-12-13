@@ -14,6 +14,7 @@ const routes = [
   { path: '/rides', name: 'rides', component: () => import('@/modules/rides/pages/RidesView.vue'), meta: { layout: 'dashboard', module: 'rides' } },
   { path: '/deliveries', name: 'deliveries', component: () => import('@/modules/deliveries/pages/DeliveriesView.vue'), meta: { layout: 'dashboard', module: 'deliveries' } },
   { path: '/finance', name: 'finance', component: () => import('@/modules/finance/pages/FinanceView.vue'), meta: { layout: 'dashboard', module: 'finance' } },
+  { path: '/wallet', name: 'wallet', component: () => import('@/modules/wallet/pages/WalletView.vue'), meta: { layout: 'dashboard', module: 'finance' } },
   { path: '/support', name: 'support', component: () => import('@/modules/support/pages/SupportView.vue'), meta: { layout: 'dashboard', module: 'support' } },
   { path: '/notifications', name: 'notifications', component: () => import('@/modules/notifications/pages/NotificationsView.vue'), meta: { layout: 'dashboard', module: 'notifications' } },
   { path: '/reports', name: 'reports', component: () => import('@/modules/reports/pages/ReportsView.vue'), meta: { layout: 'dashboard', module: 'reports' } },

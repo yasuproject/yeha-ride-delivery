@@ -55,7 +55,8 @@
     "auditLogs": "መዝገብ ኦዲት",
     "logout": "ውጻእ",
     "switchTenant": "ንጡፍ ትካል",
-    "places": "ቦታታት"
+    "places": "ቦታታት",
+    "wallet": "Wallet"
   },
   "auth": {
     "welcomeBack": "ናብ ናይ ስራሕ ኮንሶል እተው",
@@ -317,8 +318,8 @@
     "saveFailed": "ነቲ ቦታ ከቐምጥ ኣይተኻእለን።",
     "deleteFailed": "ነቲ ቦታ ክስረዝ ኣይተኻእለን።",
     "confirmDelete": "ነዚ ቦታ ደምስሶ? ካብ መዓርፎ ምኽሪ ይወገድ።",
-"confirmDeleteTitle": "ቦታ ደምስሶ?",
-"confirmDeleteMessage": "እዚ ተግባር ምልሰት የብሉን። ቦታ ካብ መዓርፎ ምኽሪ ይወገድ።",
+    "confirmDeleteTitle": "ቦታ ደምስሶ?",
+    "confirmDeleteMessage": "እዚ ተግባር ምልሰት የብሉን። ቦታ ካብ መዓርፎ ምኽሪ ይወገድ።",
     "required": "ኣድላዪ",
     "invalidCoordinate": "ቅኑዕ መጋጠሚያ ኣእቱ",
     "total": "ቦታታት",

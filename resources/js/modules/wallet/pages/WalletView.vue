@@ -1,0 +1,219 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue';
+import DataTable from '@/components/tables/DataTable.vue';
+import SlideDrawer from '@/components/common/SlideDrawer.vue';
+import { walletService } from '@/modules/wallet/services/walletService';
+import { useToastStore } from '@/stores/toast';
+import { useTenantStore } from '@/stores/app';
+import { formatCurrency } from '@/utils/formatters';
+
+const toast = useToastStore();
+const tenantStore = useTenantStore();
+const tab = ref('recharges');
+const loading = ref(false);
+const overview = ref({});
+const recharges = ref([]);
+const banks = ref([]);
+const settings = ref({});
+const transactions = ref([]);
+const drivers = ref([]);
+const statusFilter = ref('');
+const rejectOpen = ref(false);
+const rejectReason = ref('');
+const selectedRecharge = ref(null);
+const bankFormOpen = ref(false);
+const editingBank = ref(null);
+const bankForm = ref({ bankName:'', accountHolderName:'', accountNumber:'', paymentInstructions:'', logoUrl:'', isActive:true, displayOrder:0 });
+
+const rechargeCols = [
+  { key:'driverName', label:'Driver' },
+  { key:'driverPhone', label:'Phone' },
+  { key:'amount', label:'Amount', align:'right' },
+  { key:'bankName', label:'Bank' },
+  { key:'transactionReference', label:'Reference' },
+  { key:'status', label:'Status' },
+  { key:'createdAt', label:'Requested' },
+];
+const txCols = [
+  { key:'createdAt', label:'Date' },
+  { key:'driverId', label:'Driver' },
+  { key:'type', label:'Type' },
+  { key:'amount', label:'Amount', align:'right' },
+  { key:'previousBalance', label:'Prev', align:'right' },
+  { key:'newBalance', label:'New', align:'right' },
+  { key:'status', label:'Status' },
+];
+const driverCols = [
+  { key:'name', label:'Driver' },
+  { key:'phone', label:'Phone' },
+  { key:'walletBalance', label:'Wallet', align:'right' },
+  { key:'totalDeposited', label:'Deposited', align:'right' },
+  { key:'totalCommissionDeducted', label:'Commission', align:'right' },
+  { key:'totalTrips', label:'Trips', align:'right' },
+];
+
+const filteredRecharges = computed(() => statusFilter.value ? recharges.value.filter(r => (r.status||'').toUpperCase()===statusFilter.value) : recharges.value);
+
+async function loadAll() {
+  loading.value = true;
+  try {
+    const [o, r, b, s, t, d] = await Promise.all([
+      walletService.overview(), walletService.recharges(), walletService.banks(), walletService.settings(), walletService.transactions(), walletService.drivers()
+    ]);
+    overview.value = o || {}; recharges.value = r || []; banks.value = b || []; settings.value = s || {}; transactions.value = t || []; drivers.value = d || [];
+  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Failed to load wallet data'); }
+  finally { loading.value = false; }
+}
+
+async function approve(r) {
+  try { await walletService.approve(r.id); toast.success('Recharge approved'); await loadAll(); }
+  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Approval failed'); }
+}
+function openReject(r) { selectedRecharge.value = r; rejectReason.value=''; rejectOpen.value=true; }
+async function submitReject() {
+  if (!rejectReason.value.trim()) return toast.error('Rejection reason is required');
+  try { await walletService.reject(selectedRecharge.value.id, rejectReason.value.trim()); toast.success('Recharge rejected'); rejectOpen.value=false; await loadAll(); }
+  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Reject failed'); }
+}
+
+function openBank(bank=null) {
+  editingBank.value = bank;
+  bankForm.value = bank ? { bankName:bank.bankName||'', accountHolderName:bank.accountHolderName||'', accountNumber:bank.accountNumber||'', paymentInstructions:bank.paymentInstructions||'', logoUrl:bank.logoUrl||'', isActive:!!bank.isActive, displayOrder:Number(bank.displayOrder||0) } : { bankName:'', accountHolderName:'', accountNumber:'', paymentInstructions:'', logoUrl:'', isActive:true, displayOrder:0 };
+  bankFormOpen.value = true;
+}
+async function saveBank() {
+  try {
+    if (editingBank.value) await walletService.updateBank(editingBank.value.id, bankForm.value);
+    else await walletService.createBank(bankForm.value);
+    toast.success('Bank saved'); bankFormOpen.value=false; await loadAll();
+  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Save failed'); }
+}
+async function removeBank(bank) {
+  if (!confirm('Delete this bank?')) return;
+  try { await walletService.deleteBank(bank.id); toast.success('Bank deleted'); await loadAll(); }
+  catch (e) { toast.error(e?.response?.data?.message || e.message || 'Delete failed'); }
+}
+async function saveSettings() {
+  try {
+    await walletService.updateSettings({
+      minimumRechargeAmount:Number(settings.value.minimumRechargeAmount||0),
+      minimumTripWalletBalance:Number(settings.value.minimumTripWalletBalance||0),
+      companyCommissionPercentage:Number(settings.value.companyCommissionPercentage||0),
+      lowBalanceWarning:Number(settings.value.lowBalanceWarning||0),
+      walletEnabled:!!settings.value.walletEnabled,
+      automaticCommissionDeduction:!!settings.value.automaticCommissionDeduction,
+      allowReceiptUpload:!!settings.value.allowReceiptUpload,
+    });
+    toast.success('Wallet settings saved'); await loadAll();
+  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Save failed'); }
+}
+
+function money(v){ return formatCurrency(Number(v||0), tenantStore.branding.currency || 'ETB'); }
+onMounted(loadAll);
+</script>
+
+<template>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-display text-xl font-bold text-neutral-950 dark:text-white">Driver Wallet Management</h2>
+        <p class="text-sm text-neutral-600 dark:text-neutral-300">Recharge approvals, wallet balances, commission and bank settings.</p>
+      </div>
+      <button class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold dark:border-neutral-700" @click="loadAll">Refresh</button>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-6">
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Total Wallet Balances</div><div class="mt-1 text-lg font-bold">{{ money(overview.totalWalletBalances) }}</div></div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Pending Recharges</div><div class="mt-1 text-lg font-bold">{{ money(overview.totalPendingRechargeAmount) }}</div></div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Approved Deposits</div><div class="mt-1 text-lg font-bold">{{ money(overview.totalApprovedDeposits) }}</div></div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Commission Collected</div><div class="mt-1 text-lg font-bold">{{ money(overview.totalCommissionCollected) }}</div></div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Below Minimum</div><div class="mt-1 text-lg font-bold text-red-600">{{ overview.driversBelowMinimum || 0 }}</div></div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"><div class="text-xs text-neutral-500">Pending Requests</div><div class="mt-1 text-lg font-bold text-amber-600">{{ overview.pendingRechargeRequests || 0 }}</div></div>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      <button v-for="t in ['recharges','banks','settings','transactions','drivers']" :key="t" @click="tab=t" class="rounded-lg px-4 py-2 text-sm font-semibold" :class="tab===t ? 'bg-neutral-950 text-amber-300 dark:bg-amber-400 dark:text-neutral-950' : 'border border-neutral-300 dark:border-neutral-700'">{{ t[0].toUpperCase()+t.slice(1) }}</button>
+    </div>
+
+    <div v-if="tab==='recharges'" class="space-y-3">
+      <div class="flex gap-2">
+        <select v-model="statusFilter" class="rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"><option value="">All statuses</option><option value="PENDING">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select>
+      </div>
+      <DataTable :columns="rechargeCols" :rows="filteredRecharges" :loading="loading" row-key="id">
+        <template #cell-amount="{ row }">{{ money(row.amount) }}</template>
+        <template #cell-status="{ row }"><span class="rounded-full px-2 py-1 text-xs font-bold" :class="row.status==='APPROVED'?'bg-emerald-100 text-emerald-800':row.status==='REJECTED'?'bg-red-100 text-red-800':'bg-amber-100 text-amber-800'">{{ row.status }}</span></template>
+        <template #actions="{ row }">
+          <div class="flex gap-2">
+            <button v-if="row.status==='PENDING'" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white" @click="approve(row)">Approve</button>
+            <button v-if="row.status==='PENDING'" class="rounded-lg border border-red-400 px-3 py-1.5 text-xs font-bold text-red-700" @click="openReject(row)">Reject</button>
+          </div>
+        </template>
+      </DataTable>
+    </div>
+
+    <div v-if="tab==='banks'" class="space-y-3">
+      <div class="flex justify-end"><button class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-amber-300 dark:bg-amber-400 dark:text-neutral-950" @click="openBank()">Add bank</button></div>
+      <DataTable :columns="[{key:'bankName',label:'Bank'},{key:'accountHolderName',label:'Account holder'},{key:'accountNumber',label:'Account number'},{key:'isActive',label:'Active'},{key:'displayOrder',label:'Order',align:'right'}]" :rows="banks" row-key="id">
+        <template #cell-isActive="{ row }">{{ row.isActive ? 'Yes' : 'No' }}</template>
+        <template #actions="{ row }">
+          <div class="flex gap-2">
+            <button class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-bold" @click="openBank(row)">Edit</button>
+            <button class="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-bold text-red-700" @click="removeBank(row)">Delete</button>
+          </div>
+        </template>
+      </DataTable>
+    </div>
+
+    <div v-if="tab==='settings'" class="max-w-2xl rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900 space-y-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label class="text-sm">Minimum recharge (ETB)<input v-model="settings.minimumRechargeAmount" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="text-sm">Minimum trip wallet balance (ETB)<input v-model="settings.minimumTripWalletBalance" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="text-sm">Commission percent (%)<input v-model="settings.companyCommissionPercentage" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="text-sm">Low balance warning (ETB)<input v-model="settings.lowBalanceWarning" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+      </div>
+      <div class="flex flex-wrap gap-4 text-sm">
+        <label class="flex items-center gap-2"><input type="checkbox" v-model="settings.walletEnabled" /> Wallet enabled</label>
+        <label class="flex items-center gap-2"><input type="checkbox" v-model="settings.automaticCommissionDeduction" /> Automatic commission deduction</label>
+        <label class="flex items-center gap-2"><input type="checkbox" v-model="settings.allowReceiptUpload" /> Allow receipt upload</label>
+      </div>
+      <button class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" @click="saveSettings">Save settings</button>
+    </div>
+
+    <div v-if="tab==='transactions'">
+      <DataTable :columns="txCols" :rows="transactions" :loading="loading" row-key="id">
+        <template #cell-amount="{ row }">{{ money(row.amount) }}</template>
+        <template #cell-previousBalance="{ row }">{{ money(row.previousBalance) }}</template>
+        <template #cell-newBalance="{ row }">{{ money(row.newBalance) }}</template>
+      </DataTable>
+    </div>
+
+    <div v-if="tab==='drivers'">
+      <DataTable :columns="driverCols" :rows="drivers" :loading="loading" row-key="id">
+        <template #cell-walletBalance="{ row }">{{ money(row.walletBalance) }}</template>
+        <template #cell-totalDeposited="{ row }">{{ money(row.totalDeposited) }}</template>
+        <template #cell-totalCommissionDeducted="{ row }">{{ money(row.totalCommissionDeducted) }}</template>
+      </DataTable>
+    </div>
+
+    <SlideDrawer :open="rejectOpen" title="Reject recharge request" @close="rejectOpen=false">
+      <div class="space-y-4">
+        <p class="text-sm text-neutral-600 dark:text-neutral-300">Provide a reason. The driver will see it.</p>
+        <textarea v-model="rejectReason" rows="4" class="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950" placeholder="Reason for rejection"></textarea>
+        <div class="flex gap-2"><button class="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white" @click="submitReject">Reject</button><button class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold" @click="rejectOpen=false">Cancel</button></div>
+      </div>
+    </SlideDrawer>
+
+    <SlideDrawer :open="bankFormOpen" :title="editingBank ? 'Edit bank' : 'Add bank'" @close="bankFormOpen=false">
+      <div class="space-y-3">
+        <label class="block text-sm">Bank name<input v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="block text-sm">Account holder<input v-model="bankForm.accountHolderName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="block text-sm">Account number<input v-model="bankForm.accountNumber" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="block text-sm">Instructions<textarea v-model="bankForm.paymentInstructions" rows="3" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950"></textarea></label>
+        <label class="block text-sm">Logo URL<input v-model="bankForm.logoUrl" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="block text-sm">Display order<input v-model="bankForm.displayOrder" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="bankForm.isActive" /> Active</label>
+        <div class="flex gap-2"><button class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" @click="saveBank">Save</button><button class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold" @click="bankFormOpen=false">Cancel</button></div>
+      </div>
+    </SlideDrawer>
+  </div>
+</template>

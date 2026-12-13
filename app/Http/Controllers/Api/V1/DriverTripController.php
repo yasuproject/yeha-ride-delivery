@@ -8,6 +8,7 @@ use App\Models\FareSetting;
 use App\Models\Passenger;
 use App\Models\Ride;
 use App\Services\FareCalculator;
+use App\Services\WalletService;
 use App\Support\EthiopianPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -96,6 +97,22 @@ class DriverTripController extends Controller
                 'ok' => false,
                 'message' => 'Your company is not configured for bookings yet.',
             ], 422);
+        }
+
+        try {
+            app(WalletService::class)->assertCanStartTrip($driver);
+        } catch (\RuntimeException $e) {
+            if (str_starts_with($e->getMessage(), 'INSUFFICIENT_WALLET_BALANCE|')) {
+                [, $min, $balance] = array_pad(explode('|', $e->getMessage()), 3, null);
+                return response()->json([
+                    'ok' => false,
+                    'code' => 'INSUFFICIENT_WALLET_BALANCE',
+                    'message' => 'Insufficient wallet balance. Minimum required: ' . (float) $min . ' ETB.',
+                    'minimumBalance' => (float) $min,
+                    'walletBalance' => (float) $balance,
+                ], 422);
+            }
+            throw $e;
         }
 
         $fareConfig = $this->fareConfig($data['category'] ?? null, $companyId);
@@ -207,6 +224,23 @@ class DriverTripController extends Controller
                     'ok' => false,
                     'message' => 'You already have another trip in progress.',
                 ], 409);
+            }
+
+            try {
+                $driver = $request->attributes->get('driver');
+                if ($driver) app(WalletService::class)->assertCanStartTrip($driver);
+            } catch (\RuntimeException $e) {
+                if (str_starts_with($e->getMessage(), 'INSUFFICIENT_WALLET_BALANCE|')) {
+                    [, $min, $balance] = array_pad(explode('|', $e->getMessage()), 3, null);
+                    return response()->json([
+                        'ok' => false,
+                        'code' => 'INSUFFICIENT_WALLET_BALANCE',
+                        'message' => 'Insufficient wallet balance. Minimum required: ' . (float) $min . ' ETB.',
+                        'minimumBalance' => (float) $min,
+                        'walletBalance' => (float) $balance,
+                    ], 422);
+                }
+                throw $e;
             }
 
             $ride->started_at = now();
@@ -416,6 +450,13 @@ class DriverTripController extends Controller
         });
 
         $ride = $ride->fresh();
+
+        try {
+            app(WalletService::class)->deductCommissionForRide($ride);
+            $ride = $ride->fresh();
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         $this->publishTripEvent($ride, 'trip.completed', [
             'rideId' => $ride->id,

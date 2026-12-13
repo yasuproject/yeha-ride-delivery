@@ -56,6 +56,7 @@ const allNavItems = [
   { to: '/rides', labelKey: 'nav.rides', module: 'rides', icon: RouteIcon },
   { to: '/deliveries', labelKey: 'nav.deliveries', module: 'deliveries', icon: Package, requiresDeliveryModule: true },
   { to: '/finance', labelKey: 'nav.finance', module: 'finance', icon: Wallet },
+  { to: '/wallet', labelKey: 'nav.wallet', module: 'finance', icon: Wallet },
   { to: '/support', labelKey: 'nav.support', module: 'support', icon: LifeBuoy },
   { to: '/notifications', labelKey: 'nav.notifications', module: 'notifications', icon: Bell },
   { to: '/reports', labelKey: 'nav.reports', module: 'reports', icon: BarChart3 },

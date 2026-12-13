@@ -117,13 +117,28 @@ class DriverAppController extends Controller
                     'cancellationRate' => $cancellationRate,
                     'completionRate' => $rides->count() > 0 ? round($completedRides->count() / max(1, $rides->count()), 2) : 1.0,
                 ],
-                'wallet' => [
-                    'available' => round((float) ($driver->wallet_balance ?? 0), 2),
-                    'pending' => round((float) PayoutRequest::where('driver_id', $driverId)->where('status', 'pending')->sum('amount'), 2),
-                    'cashCollected' => round((float) $completedRides->where('payment_method', 'cash')->sum('fare_amount'), 2),
-                    'lifetime' => round($totalEarnings, 2),
-                    'currency' => 'ETB',
-                ],
+                'wallet' => (function () use ($driver, $driverId, $completedRides, $totalEarnings) {
+                    $wallet = \App\Models\DriverWallet::where('driver_id', $driverId)->first();
+                    $settings = \App\Models\WalletSetting::where('company_id', $driver->company_id)->first() ?? \App\Models\WalletSetting::whereNull('company_id')->first();
+                    $min = (float) ($settings->minimum_trip_wallet_balance ?? 200);
+                    $warn = (float) ($settings->low_balance_warning ?? 300);
+                    $available = round((float) ($wallet->available_balance ?? $driver->wallet_balance ?? 0), 2);
+                    $status = $available < $min ? 'insufficient' : ($available < $warn ? 'low' : 'healthy');
+                    return [
+                        'available' => $available,
+                        'pending' => round((float) PayoutRequest::where('driver_id', $driverId)->where('status', 'pending')->sum('amount'), 2),
+                        'cashCollected' => round((float) $completedRides->where('payment_method', 'cash')->sum('fare_amount'), 2),
+                        'lifetime' => round($totalEarnings, 2),
+                        'currency' => 'ETB',
+                        'totalDeposited' => round((float) ($wallet->total_deposited ?? 0), 2),
+                        'totalCommissionDeducted' => round((float) ($wallet->total_commission_deducted ?? 0), 2),
+                        'pendingRechargeAmount' => round((float) \App\Models\WalletRechargeRequest::where('driver_id', $driverId)->where('status', 'PENDING')->sum('amount'), 2),
+                        'status' => $status,
+                        'minimumTripWalletBalance' => $min,
+                        'lowBalanceWarning' => $warn,
+                        'minimumRechargeAmount' => (float) ($settings->minimum_recharge_amount ?? 2000),
+                    ];
+                })(),
                 'transactions' => $txns->map(fn ($t) => $t->toApiArray())->values(),
                 'rides' => $rides->map(fn ($r) => $r->toApiArray())->values(),
                 'deliveries' => $deliveries->map(fn ($d) => $d->toApiArray())->values(),
