@@ -21,6 +21,7 @@ const statusFilter = ref('');
 const rejectOpen = ref(false);
 const rejectReason = ref('');
 const selectedRecharge = ref(null);
+const detailOpen = ref(false);
 const bankFormOpen = ref(false);
 const editingBank = ref(null);
 const bankForm = ref({ bankName:'', accountHolderName:'', accountNumber:'', isActive:true });
@@ -143,13 +144,14 @@ onMounted(loadAll);
       <div class="flex gap-2">
         <select v-model="statusFilter" class="rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"><option value="">All statuses</option><option value="PENDING">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select>
       </div>
-      <DataTable :columns="rechargeCols" :rows="filteredRecharges" :loading="loading" row-key="id">
+      <DataTable :columns="rechargeCols" :rows="filteredRecharges" :loading="loading" row-key="id" @row-click="(row)=>{selectedRecharge=row; detailOpen=true;}">
         <template #cell-amount="{ row }">{{ money(row.amount) }}</template>
         <template #cell-status="{ row }"><span class="rounded-full px-2 py-1 text-xs font-bold" :class="row.status==='APPROVED'?'bg-emerald-100 text-emerald-800':row.status==='REJECTED'?'bg-red-100 text-red-800':'bg-amber-100 text-amber-800'">{{ row.status }}</span></template>
         <template #actions="{ row }">
           <div class="flex gap-2">
-            <button v-if="row.status==='PENDING'" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white" @click="approve(row)">Approve</button>
-            <button v-if="row.status==='PENDING'" class="rounded-lg border border-red-400 px-3 py-1.5 text-xs font-bold text-red-700" @click="openReject(row)">Reject</button>
+            <button class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-bold" @click.stop="selectedRecharge=row; detailOpen=true">View</button>
+            <button v-if="row.status==='PENDING'" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white" @click.stop="approve(row)">Approve</button>
+            <button v-if="row.status==='PENDING'" class="rounded-lg border border-red-400 px-3 py-1.5 text-xs font-bold text-red-700" @click.stop="openReject(row)">Reject</button>
           </div>
         </template>
       </DataTable>
@@ -205,6 +207,24 @@ onMounted(loadAll);
         <p class="text-sm text-neutral-600 dark:text-neutral-300">Provide a reason. The driver will see it.</p>
         <textarea v-model="rejectReason" rows="4" class="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950" placeholder="Reason for rejection"></textarea>
         <div class="flex gap-2"><button class="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white" @click="submitReject">Reject</button><button class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold" @click="rejectOpen=false">Cancel</button></div>
+      </div>
+    </SlideDrawer>
+
+    <SlideDrawer :open="detailOpen" title="Recharge request details" @close="detailOpen=false">
+      <div v-if="selectedRecharge" class="space-y-4">
+        <div class="grid grid-cols-2 gap-3 rounded-xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
+          <div><div class="text-xs text-neutral-500">Driver</div><div class="font-semibold">{{ selectedRecharge.driverName || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-500">Phone</div><div class="font-semibold">{{ selectedRecharge.driverPhone || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-500">Amount</div><div class="font-semibold">{{ money(selectedRecharge.amount) }}</div></div>
+          <div><div class="text-xs text-neutral-500">Bank</div><div class="font-semibold">{{ selectedRecharge.bankName || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-500">Reference</div><div class="font-semibold">{{ selectedRecharge.transactionReference || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-500">Status</div><div class="font-semibold">{{ selectedRecharge.status || '-' }}</div></div>
+          <div class="col-span-2" v-if="selectedRecharge.rejectionReason"><div class="text-xs text-neutral-500">Rejection reason</div><div class="font-semibold text-red-700">{{ selectedRecharge.rejectionReason }}</div></div>
+        </div>
+        <div v-if="selectedRecharge.status==='PENDING'" class="flex gap-2">
+          <button class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" @click="approve(selectedRecharge); detailOpen=false">Approve</button>
+          <button class="rounded-lg border border-red-400 px-4 py-2 text-sm font-semibold text-red-700" @click="detailOpen=false; openReject(selectedRecharge)">Reject</button>
+        </div>
       </div>
     </SlideDrawer>
 
