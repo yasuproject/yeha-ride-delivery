@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\V1\SettingController;
 use App\Http\Controllers\Api\V1\SupportController;
 use App\Http\Controllers\Api\V1\DriverWalletController;
 use App\Http\Controllers\Api\V1\AdminWalletController;
+use App\Http\Controllers\Api\V1\DeviceTokenController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -90,6 +91,7 @@ Route::prefix('v1')->group(function () {
         Route::get('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'getSettings']);
         Route::patch('settings', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'updateSettings']);
         Route::post('payouts', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'requestPayout']);
+        Route::post('device-token', [DeviceTokenController::class, 'storeDriverToken']);
 
         // Driver wallet
         Route::get('wallet', [DriverWalletController::class, 'show']);
@@ -155,6 +157,8 @@ Route::prefix('v1')->group(function () {
         Route::get('notifications', [NotificationController::class, 'index']);
         Route::post('notifications', [NotificationController::class, 'store']);
         Route::get('notification-templates', [NotificationController::class, 'templates']);
+
+        Route::post('device-token', [DeviceTokenController::class, 'storeAdminToken']);
 
         // Destination places (managed from the operations dashboard).
         Route::post('places', [PlaceController::class, 'store']);

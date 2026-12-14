@@ -14,6 +14,7 @@ use App\Models\WalletTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
+use App\Services\FcmService;
 
 class WalletService
 {
@@ -140,6 +141,7 @@ class WalletService
             ]);
             $this->audit($driver->company_id, $driver->id, $driver->id, 'driver', 'recharge_submitted', 'wallet_recharge_request', $request->id, null, $request->toArray(), null);
             $this->notify($driver, 'Recharge request submitted', 'Your recharge request of ' . number_format($amount, 2) . ' ETB is pending admin approval.', 'wallet', ['requestId' => $request->id, 'status' => 'PENDING']);
+            app(FcmService::class)->sendToAdmins('New wallet deposit request', ($driver->name ?: 'Driver') . ' submitted ' . number_format($amount, 2) . ' ETB recharge request.', ['type' => 'wallet_recharge', 'requestId' => $request->id, 'driverId' => $driver->id, 'status' => 'PENDING']);
             return $request;
         });
     }
@@ -182,6 +184,7 @@ class WalletService
             ]);
             $this->audit($driver->company_id, $driver->id, $adminId, 'admin', 'recharge_approved', 'wallet_recharge_request', $request->id, $before, $wallet->fresh()->toArray(), null);
             $this->notify($driver, 'Recharge approved', 'Your wallet recharge of ' . number_format($amount, 2) . ' ETB was approved.', 'wallet', ['requestId' => $request->id, 'status' => 'APPROVED', 'balance' => $new]);
+            app(FcmService::class)->sendToOwner('driver', $driver->id, 'Wallet recharge approved', 'Your wallet recharge of ' . number_format($amount, 2) . ' ETB was approved. New balance: ' . number_format($new, 2) . ' ETB.', ['type' => 'wallet_recharge', 'requestId' => $request->id, 'status' => 'APPROVED', 'balance' => (string)$new]);
             return $request->fresh();
         });
     }
@@ -217,6 +220,7 @@ class WalletService
             ]);
             $this->audit($driver->company_id, $driver->id, $adminId, 'admin', 'recharge_rejected', 'wallet_recharge_request', $request->id, ['status' => 'PENDING'], ['status' => 'REJECTED', 'reason' => $reason], $reason);
             $this->notify($driver, 'Recharge rejected', 'Your recharge request was rejected. Reason: ' . $reason, 'wallet', ['requestId' => $request->id, 'status' => 'REJECTED', 'reason' => $reason]);
+            app(FcmService::class)->sendToOwner('driver', $driver->id, 'Wallet recharge rejected', 'Your recharge request was rejected. Reason: ' . $reason, ['type' => 'wallet_recharge', 'requestId' => $request->id, 'status' => 'REJECTED']);
             return $request->fresh();
         });
     }
