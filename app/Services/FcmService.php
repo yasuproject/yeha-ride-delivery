@@ -89,15 +89,22 @@ class FcmService
     private function sendLegacy(string $token, string $title, string $body, array $data, string $serverKey): void
     {
         try {
+            $channel = $this->channelFor($data);
+            $sound = $this->soundFor($data);
             $payload = [
                 'to' => $token,
                 'priority' => 'high',
+                'android_channel_id' => $channel,
                 'notification' => [
                     'title' => $title,
                     'body' => $body,
-                    'sound' => 'default',
+                    'sound' => $sound,
+                    'icon' => 'ic_stat_yeha',
+                    'color' => '#059669',
+                    'tag' => $this->notificationTag($data),
+                    'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
                 ],
-                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body]),
+                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
             ];
             $res = Http::withToken($serverKey)
                 ->acceptJson()
@@ -145,6 +152,8 @@ class FcmService
             $accessToken = $this->getAccessToken($sa);
             if ($accessToken === null) return;
 
+            $channel = $this->channelFor($data);
+            $sound = $this->soundFor($data);
             $payload = [
                 'message' => [
                     'token' => $token,
@@ -156,8 +165,12 @@ class FcmService
                     'android' => [
                         'priority' => 'HIGH',
                         'notification' => [
-                            'sound' => 'default',
-                            'channel_id' => 'yeha_notifications',
+                            'sound' => $sound,
+                            'channel_id' => $channel,
+                            'icon' => 'ic_stat_yeha',
+                            'color' => '#059669',
+                            'tag' => $this->notificationTag($data),
+                            'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
                         ],
                     ],
                 ],
@@ -220,6 +233,31 @@ class FcmService
         }
         $token = $res->json('access_token');
         return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    /** @param array<string,mixed> $data */
+    private function channelFor(array $data): string
+    {
+        return ($data['type'] ?? '') === 'wallet_recharge'
+            ? 'yeha_wallet_approvals_v2'
+            : 'yeha_notifications';
+    }
+
+    /** @param array<string,mixed> $data */
+    private function soundFor(array $data): string
+    {
+        return ($data['type'] ?? '') === 'wallet_recharge' &&
+            ($data['status'] ?? '') === 'APPROVED'
+            ? 'wallet_approved'
+            : 'default';
+    }
+
+    /** @param array<string,mixed> $data */
+    private function notificationTag(array $data): string
+    {
+        return ($data['type'] ?? '') === 'wallet_recharge'
+            ? 'wallet_recharge'
+            : 'yeha_update';
     }
 
     private function googleTime(): int
