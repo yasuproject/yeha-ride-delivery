@@ -13,4 +13,6 @@ export const walletService = {
   async createBank(payload) { const { data } = await httpClient.post('/admin/wallet/banks', payload); return data.data; },
   async updateBank(id, payload) { const { data } = await httpClient.put(`/admin/wallet/banks/${id}`, payload); return data.data; },
   async deleteBank(id) { const { data } = await httpClient.delete(`/admin/wallet/banks/${id}`); return data.data; },
+  async getFcmSettings() { const { data } = await httpClient.get('/settings/fcm'); return data; },
+  async updateFcmSettings(payload) { const { data } = await httpClient.put('/settings/fcm', payload); return data; },
 };

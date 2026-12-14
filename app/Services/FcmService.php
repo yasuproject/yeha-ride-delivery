@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\DeviceToken;
+use App\Models\SystemSetting;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class FcmService
 {
@@ -31,22 +33,56 @@ class FcmService
     /** @param array<string,string> $data */
     public function sendToToken(string $token, string $title, string $body, array $data = []): void
     {
-        $projectId = (string) (env('FCM_PROJECT_ID', '') ?: env('FIREBASE_PROJECT_ID', ''));
-        $serviceAccount = (string) (env('FIREBASE_CREDENTIALS', '') ?: env('FCM_SERVICE_ACCOUNT', '') ?: env('GOOGLE_APPLICATION_CREDENTIALS', ''));
-        $serverKey = (string) env('FCM_SERVER_KEY', '');
+        $cfg = $this->config();
+        $projectId = (string) ($cfg['projectId'] ?? '');
+        $serviceAccountJson = (string) ($cfg['serviceAccountJson'] ?? '');
+        $serviceAccountPath = (string) ($cfg['serviceAccountPath'] ?? '');
+        $serverKey = (string) ($cfg['serverKey'] ?? '');
+        $enabled = (bool) ($cfg['enabled'] ?? true);
+
+        if (!$enabled) {
+            Log::info('FCM skipped: disabled in settings.', ['title' => $title]);
+            return;
+        }
 
         // Prefer HTTP v1 when service account is configured.
-        if ($serviceAccount !== '') {
-            $this->sendV1($token, $title, $body, $data, $serviceAccount, $projectId);
+        if ($serviceAccountJson !== '' || $serviceAccountPath !== '') {
+            $this->sendV1($token, $title, $body, $data, $serviceAccountPath, $projectId, $serviceAccountJson);
             return;
         }
 
         if ($serverKey === '') {
-            Log::warning('FCM skipped: set FCM_SERVER_KEY or FIREBASE_CREDENTIALS (service account json path).', ['title' => $title]);
+            Log::warning('FCM skipped: set FCM_SERVER_KEY or FIREBASE_CREDENTIALS/service account JSON in dashboard settings.', ['title' => $title]);
             return;
         }
 
         $this->sendLegacy($token, $title, $body, $data, $serverKey);
+    }
+
+    /** @return array<string,mixed> */
+    private function config(): array
+    {
+        $cfg = [
+            'enabled' => true,
+            'projectId' => (string) (env('FCM_PROJECT_ID', '') ?: env('FIREBASE_PROJECT_ID', '')),
+            'serviceAccountPath' => (string) (env('FIREBASE_CREDENTIALS', '') ?: env('FCM_SERVICE_ACCOUNT', '') ?: env('GOOGLE_APPLICATION_CREDENTIALS', '')),
+            'serviceAccountJson' => '',
+            'serverKey' => (string) env('FCM_SERVER_KEY', ''),
+        ];
+        try {
+            if (Schema::hasTable('system_settings')) {
+                $db = SystemSetting::getValue('fcm', []);
+                if (is_array($db)) {
+                    if (array_key_exists('enabled', $db)) $cfg['enabled'] = (bool) $db['enabled'];
+                    if (!empty($db['projectId'])) $cfg['projectId'] = (string) $db['projectId'];
+                    if (!empty($db['serverKey'])) $cfg['serverKey'] = (string) $db['serverKey'];
+                    if (!empty($db['serviceAccountJson'])) $cfg['serviceAccountJson'] = (string) $db['serviceAccountJson'];
+                }
+            }
+        } catch (\Throwable $e) {
+            // ignore DB config read failures
+        }
+        return $cfg;
     }
 
     /** @param array<string,string> $data */
@@ -78,20 +114,25 @@ class FcmService
     }
 
     /** @param array<string,string> $data */
-    private function sendV1(string $token, string $title, string $body, array $data, string $serviceAccountPath, string $projectId = ''): void
+    private function sendV1(string $token, string $title, string $body, array $data, string $serviceAccountPath, string $projectId = '', string $serviceAccountJson = ''): void
     {
         try {
-            $path = $serviceAccountPath;
-            if (!is_file($path)) {
-                // allow relative to base_path/storage
-                $candidate = base_path($path);
-                if (is_file($candidate)) $path = $candidate;
+            $sa = null;
+            if ($serviceAccountJson !== '') {
+                $sa = json_decode($serviceAccountJson, true);
+            } else {
+                $path = $serviceAccountPath;
+                if (!is_file($path)) {
+                    // allow relative to base_path/storage
+                    $candidate = base_path($path);
+                    if (is_file($candidate)) $path = $candidate;
+                }
+                if (!is_file($path)) {
+                    Log::warning('FCM v1 skipped: service account file not found', ['path' => $serviceAccountPath]);
+                    return;
+                }
+                $sa = json_decode((string) file_get_contents($path), true);
             }
-            if (!is_file($path)) {
-                Log::warning('FCM v1 skipped: service account file not found', ['path' => $serviceAccountPath]);
-                return;
-            }
-            $sa = json_decode((string) file_get_contents($path), true);
             if (!is_array($sa) || empty($sa['client_email']) || empty($sa['private_key'])) {
                 Log::warning('FCM v1 skipped: invalid service account json');
                 return;

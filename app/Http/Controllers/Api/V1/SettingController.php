@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Role;
+use App\Models\SystemSetting;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -55,5 +56,58 @@ class SettingController extends Controller
         return response()->json([
             'data' => $query->get()->map(fn (AuditLog $log) => $log->toApiArray()),
         ]);
+    }
+
+    public function getFcmSettings(Request $request): JsonResponse
+    {
+        $s = SystemSetting::getValue('fcm', []);
+        if (!is_array($s)) $s = [];
+        return response()->json([
+            'enabled' => (bool) ($s['enabled'] ?? false),
+            'projectId' => (string) ($s['projectId'] ?? env('FCM_PROJECT_ID', env('FIREBASE_PROJECT_ID', 'yeha-ride'))),
+            'serverKey' => isset($s['serverKey']) && $s['serverKey'] !== '' ? '********' : '',
+            'hasServerKey' => !empty($s['serverKey']) || !empty(env('FCM_SERVER_KEY')),
+            'serviceAccountJson' => isset($s['serviceAccountJson']) && $s['serviceAccountJson'] !== '' ? '[saved]' : '',
+            'hasServiceAccount' => !empty($s['serviceAccountJson']) || !empty(env('FIREBASE_CREDENTIALS')),
+            'updatedAt' => $s['updatedAt'] ?? null,
+        ]);
+    }
+
+    public function updateFcmSettings(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'projectId' => ['nullable', 'string', 'max:190'],
+            'serverKey' => ['nullable', 'string', 'max:5000'],
+            'serviceAccountJson' => ['nullable', 'string'],
+        ]);
+        $current = SystemSetting::getValue('fcm', []);
+        if (!is_array($current)) $current = [];
+
+        $next = $current;
+        $next['enabled'] = array_key_exists('enabled', $data) ? (bool) $data['enabled'] : (bool) ($current['enabled'] ?? false);
+        if (array_key_exists('projectId', $data)) $next['projectId'] = trim((string) $data['projectId']);
+        // Only overwrite secrets when a real value is provided (not masked placeholder).
+        if (array_key_exists('serverKey', $data)) {
+            $v = trim((string) $data['serverKey']);
+            if ($v !== '' && $v !== '********') $next['serverKey'] = $v;
+            if ($v === '') unset($next['serverKey']);
+        }
+        if (array_key_exists('serviceAccountJson', $data)) {
+            $v = trim((string) $data['serviceAccountJson']);
+            if ($v !== '' && $v !== '[saved]') {
+                $json = json_decode($v, true);
+                if (!is_array($json) || empty($json['client_email']) || empty($json['private_key'])) {
+                    return response()->json(['message' => 'Invalid service account JSON.'], 422);
+                }
+                $next['serviceAccountJson'] = $v;
+                if (empty($next['projectId']) && !empty($json['project_id'])) $next['projectId'] = $json['project_id'];
+            }
+            if ($v === '') unset($next['serviceAccountJson']);
+        }
+        $next['updatedAt'] = now()->toISOString();
+        SystemSetting::setValue('fcm', $next);
+
+        return $this->getFcmSettings($request);
     }
 }

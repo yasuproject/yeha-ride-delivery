@@ -186,5 +186,7 @@ Route::prefix('v1')->group(function () {
         Route::get('roles', [SettingController::class, 'roles']);
         Route::patch('roles/{roleKey}/permissions', [SettingController::class, 'togglePermission']);
         Route::get('audit-logs', [SettingController::class, 'auditLogs']);
+        Route::get('settings/fcm', [SettingController::class, 'getFcmSettings']);
+        Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
     });
 });
