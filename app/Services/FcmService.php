@@ -157,6 +157,9 @@ class FcmService
             $payload = [
                 'message' => [
                     'token' => $token,
+                    // Notification payload: Android/iOS system displays this even when
+                    // the Flutter app is backgrounded, swiped away, or terminated.
+                    // Do not rely on a Dart background service/local notification.
                     'notification' => [
                         'title' => $title,
                         'body' => $body,
@@ -171,6 +174,28 @@ class FcmService
                             'color' => '#059669',
                             'tag' => $this->notificationTag($data),
                             'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+                            'visibility' => 'PUBLIC',
+                            'notification_priority' => 'PRIORITY_MAX',
+                            'default_vibrate_timings' => false,
+                            'vibrate_timings' => ['0.16s', '0.09s', '0.16s'],
+                        ],
+                    ],
+                    'apns' => [
+                        'headers' => [
+                            'apns-priority' => '10',
+                            'apns-push-type' => 'alert',
+                        ],
+                        'payload' => [
+                            'aps' => [
+                                'alert' => [
+                                    'title' => $title,
+                                    'body' => $body,
+                                ],
+                                'sound' => $sound === 'default' ? 'default' : $sound . '.wav',
+                                'badge' => 1,
+                                'mutable-content' => 1,
+                                'category' => $this->notificationTag($data),
+                            ],
                         ],
                     ],
                 ],
