@@ -11,49 +11,190 @@ class FcmService
     /** @param array<string,string> $data */
     public function sendToOwner(string $ownerType, string $ownerId, string $title, string $body, array $data = []): void
     {
-        $tokens = DeviceToken::where('owner_type', $ownerType)->where('owner_id', $ownerId)->pluck('token')->filter()->values();
+        $tokens = DeviceToken::where('owner_type', $ownerType)->where('owner_id', $ownerId)->pluck('token')->filter()->unique()->values();
+        Log::info('FCM sendToOwner', ['ownerType' => $ownerType, 'ownerId' => $ownerId, 'tokens' => $tokens->count(), 'title' => $title]);
         foreach ($tokens as $token) {
-            $this->sendToToken($token, $title, $body, $data);
+            $this->sendToToken((string) $token, $title, $body, $data);
         }
     }
 
     /** @param array<string,string> $data */
     public function sendToAdmins(string $title, string $body, array $data = []): void
     {
-        $tokens = DeviceToken::where('owner_type', 'admin')->pluck('token')->filter()->values();
+        $tokens = DeviceToken::where('owner_type', 'admin')->pluck('token')->filter()->unique()->values();
+        Log::info('FCM sendToAdmins', ['tokens' => $tokens->count(), 'title' => $title]);
         foreach ($tokens as $token) {
-            $this->sendToToken($token, $title, $body, $data);
+            $this->sendToToken((string) $token, $title, $body, $data);
         }
     }
 
     /** @param array<string,string> $data */
     public function sendToToken(string $token, string $title, string $body, array $data = []): void
     {
+        $projectId = (string) (env('FCM_PROJECT_ID', '') ?: env('FIREBASE_PROJECT_ID', ''));
+        $serviceAccount = (string) (env('FIREBASE_CREDENTIALS', '') ?: env('FCM_SERVICE_ACCOUNT', '') ?: env('GOOGLE_APPLICATION_CREDENTIALS', ''));
         $serverKey = (string) env('FCM_SERVER_KEY', '');
-        if ($serverKey === '') {
-            // No FCM key configured; skip silently.
-            Log::info('FCM skipped (FCM_SERVER_KEY missing).', ['title' => $title]);
+
+        // Prefer HTTP v1 when service account is configured.
+        if ($serviceAccount !== '') {
+            $this->sendV1($token, $title, $body, $data, $serviceAccount, $projectId);
             return;
         }
 
+        if ($serverKey === '') {
+            Log::warning('FCM skipped: set FCM_SERVER_KEY or FIREBASE_CREDENTIALS (service account json path).', ['title' => $title]);
+            return;
+        }
+
+        $this->sendLegacy($token, $title, $body, $data, $serverKey);
+    }
+
+    /** @param array<string,string> $data */
+    private function sendLegacy(string $token, string $title, string $body, array $data, string $serverKey): void
+    {
         try {
             $payload = [
                 'to' => $token,
+                'priority' => 'high',
                 'notification' => [
                     'title' => $title,
                     'body' => $body,
+                    'sound' => 'default',
                 ],
-                'data' => $data,
-                'priority' => 'high',
+                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body]),
             ];
             $res = Http::withToken($serverKey)
                 ->acceptJson()
+                ->asJson()
                 ->post('https://fcm.googleapis.com/fcm/send', $payload);
             if ($res->failed()) {
-                Log::warning('FCM send failed', ['status' => $res->status(), 'body' => $res->body()]);
+                Log::warning('FCM legacy send failed', ['status' => $res->status(), 'body' => $res->body()]);
+            } else {
+                Log::info('FCM legacy send ok', ['status' => $res->status(), 'body' => $res->json()]);
             }
         } catch (\Throwable $e) {
-            Log::warning('FCM send exception', ['error' => $e->getMessage()]);
+            Log::warning('FCM legacy send exception', ['error' => $e->getMessage()]);
         }
+    }
+
+    /** @param array<string,string> $data */
+    private function sendV1(string $token, string $title, string $body, array $data, string $serviceAccountPath, string $projectId = ''): void
+    {
+        try {
+            $path = $serviceAccountPath;
+            if (!is_file($path)) {
+                // allow relative to base_path/storage
+                $candidate = base_path($path);
+                if (is_file($candidate)) $path = $candidate;
+            }
+            if (!is_file($path)) {
+                Log::warning('FCM v1 skipped: service account file not found', ['path' => $serviceAccountPath]);
+                return;
+            }
+            $sa = json_decode((string) file_get_contents($path), true);
+            if (!is_array($sa) || empty($sa['client_email']) || empty($sa['private_key'])) {
+                Log::warning('FCM v1 skipped: invalid service account json');
+                return;
+            }
+            $projectId = $projectId ?: (string) ($sa['project_id'] ?? '');
+            if ($projectId === '') {
+                Log::warning('FCM v1 skipped: missing project id');
+                return;
+            }
+            $accessToken = $this->getAccessToken($sa);
+            if ($accessToken === null) return;
+
+            $payload = [
+                'message' => [
+                    'token' => $token,
+                    'notification' => [
+                        'title' => $title,
+                        'body' => $body,
+                    ],
+                    'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
+                    'android' => [
+                        'priority' => 'HIGH',
+                        'notification' => [
+                            'sound' => 'default',
+                            'channel_id' => 'yeha_notifications',
+                        ],
+                    ],
+                ],
+            ];
+
+            $url = 'https://fcm.googleapis.com/v1/projects/' . rawurlencode($projectId) . '/messages:send';
+            $res = Http::withToken($accessToken)->acceptJson()->asJson()->post($url, $payload);
+            if ($res->failed()) {
+                Log::warning('FCM v1 send failed', ['status' => $res->status(), 'body' => $res->body()]);
+                // If token is unregistered, remove it.
+                $bodyJson = $res->json();
+                $err = is_array($bodyJson) ? (($bodyJson['error']['details'][0]['errorCode'] ?? $bodyJson['error']['status'] ?? null)) : null;
+                if (in_array($err, ['UNREGISTERED', 'INVALID_ARGUMENT'], true)) {
+                    DeviceToken::where('token', $token)->delete();
+                }
+            } else {
+                Log::info('FCM v1 send ok', ['status' => $res->status()]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('FCM v1 send exception', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /** @param array<string,mixed> $sa */
+    private function getAccessToken(array $sa): ?string
+    {
+        $now = time();
+        $header = $this->b64url(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
+        $claim = $this->b64url(json_encode([
+            'iss' => $sa['client_email'],
+            'scope' => 'https://www.googleapis.com/auth/firebase.messaging',
+            'aud' => 'https://oauth2.googleapis.com/token',
+            'iat' => $now,
+            'exp' => $now + 3600,
+        ]));
+        $input = $header . '.' . $claim;
+        $key = openssl_pkey_get_private((string) $sa['private_key']);
+        if ($key === false) {
+            Log::warning('FCM v1: cannot read private key');
+            return null;
+        }
+        $sig = '';
+        $ok = openssl_sign($input, $sig, $key, 'SHA256');
+        openssl_free_key($key);
+        if (!$ok) {
+            Log::warning('FCM v1: cannot sign jwt');
+            return null;
+        }
+        $jwt = $input . '.' . $this->b64url($sig);
+
+        $res = Http::asForm()->post('https://oauth2.googleapis.com/token', [
+            'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+            'assertion' => $jwt,
+        ]);
+        if ($res->failed()) {
+            Log::warning('FCM v1 token exchange failed', ['status' => $res->status(), 'body' => $res->body()]);
+            return null;
+        }
+        $token = $res->json('access_token');
+        return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    private function b64url(string $data): string
+    {
+        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+    }
+
+    /**
+     * @param array<string,mixed> $data
+     * @return array<string,string>
+     */
+    private function stringifyData(array $data): array
+    {
+        $out = [];
+        foreach ($data as $k => $v) {
+            if ($v === null) continue;
+            $out[(string) $k] = is_scalar($v) ? (string) $v : json_encode($v);
+        }
+        return $out;
     }
 }
