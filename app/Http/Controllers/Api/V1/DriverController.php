@@ -48,29 +48,46 @@ class DriverController extends Controller
             $wallets = \App\Models\DriverWallet::whereIn('driver_id', $ids)->get()->keyBy('driver_id');
         }
 
-        $activeTripDriverIds = [];
+        $activeTrips = collect();
         if (!empty($ids)) {
-            $activeTripDriverIds = \App\Models\Ride::whereIn('driver_id', $ids)
+            $activeTrips = \App\Models\Ride::whereIn('driver_id', $ids)
                 ->whereIn('status', ['accepted', 'in_progress'])
-                ->pluck('driver_id')
-                ->all();
-            $activeTripDriverIds = array_flip($activeTripDriverIds);
+                ->orderByDesc('created_at')
+                ->get()
+                ->keyBy('driver_id');
         }
+        $activeTripDriverIds = $activeTrips->map(fn($r) => $r->id)->all();
+        $activeTripDriverIds = array_flip(array_values($activeTripDriverIds));
+
+        $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
 
         return response()->json([
-            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTripDriverIds) {
+            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter) {
                 $row = $stats->get($driver->id);
                 $wallet = $wallets->get($driver->id);
+                $activeTrip = $activeTrips->get($driver->id);
                 $payload = $driver->toApiArray();
                 $payload['walletBalance'] = round((float) ($wallet->available_balance ?? $driver->wallet_balance ?? 0), 2);
                 $payload['totalTrips'] = (int) ($row->total_trips ?? 0);
                 $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
                 $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
                 $payload['companyEarnings'] = round((float) ($row->company_earnings ?? 0), 2);
-                $payload['onTrip'] = isset($activeTripDriverIds[$driver->id]);
-                if ($payload['onTrip']) {
-                    $payload['availability'] = 'on_trip';
-                }
+
+                $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
+                $isStale = $lastSeen ? \Illuminate\Support\Carbon::parse($lastSeen)->lt(now()->subSeconds($staleAfter)) : true;
+                $onTrip = $activeTrip !== null;
+                $availability = $onTrip ? 'on_trip' : ((($driver->availability === 'online' || $driver->availability === 'busy') && !$isStale) ? 'online' : 'offline');
+                $connectionStatus = $onTrip ? ($isStale ? 'disconnected' : 'connected') : ($availability === 'online' ? 'connected' : 'disconnected');
+
+                $payload['onTrip'] = $onTrip;
+                $payload['activeTripId'] = $activeTrip?->id;
+                $payload['activeTripStatus'] = $activeTrip?->status;
+                $payload['activeTripStartedAt'] = $activeTrip?->started_at?->toISOString();
+                $payload['availability'] = $availability;
+                $payload['connectionStatus'] = $connectionStatus;
+                $payload['lastHeartbeatAt'] = $driver->last_heartbeat_at?->toISOString();
+                $payload['lastSeenAt'] = $lastSeen ? \Illuminate\Support\Carbon::parse($lastSeen)->toISOString() : null;
+                $payload['lastLocationAt'] = $driver->last_location_at?->toISOString();
                 return $payload;
             }),
         ]);

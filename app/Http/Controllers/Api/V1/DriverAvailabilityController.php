@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
+use App\Models\Ride;
 use App\Services\AblyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class DriverAvailabilityController extends Controller
 {
@@ -15,14 +17,14 @@ class DriverAvailabilityController extends Controller
     {
         /** @var Driver $driver */
         $driver = $request->attributes->get('driver');
-        $driver = $this->freshen($driver);
+        $driver = $this->freshen($driver->id, $ably);
 
         return response()->json(['data' => $this->payload($driver, $ably)]);
     }
 
     public function config(Request $request, AblyService $ably): JsonResponse
     {
-        $driver = $this->freshen($request->attributes->get('driver'));
+        $driver = $this->freshen($request->attributes->get('driver')->id, $ably);
 
         return response()->json([
             'data' => array_merge($ably->configForClient(), [
@@ -34,7 +36,7 @@ class DriverAvailabilityController extends Controller
 
     public function token(Request $request, AblyService $ably): JsonResponse
     {
-        $driver = $this->freshen($request->attributes->get('driver'));
+        $driver = $this->freshen($request->attributes->get('driver')->id, $ably);
 
         if (! $ably->enabled()) {
             return response()->json(['ok' => false, 'message' => 'Realtime is not configured.'], 503);
@@ -108,33 +110,58 @@ class DriverAvailabilityController extends Controller
             'speedKph' => ['nullable', 'numeric', 'min:0', 'max:400'],
         ]);
 
-        $driver->availability = $data['availability'];
-        $location = is_array($driver->location) ? $driver->location : [];
-        if (isset($data['lat'], $data['lng'])) {
-            $location = array_merge($location, [
-                'lat' => (float) $data['lat'],
-                'lng' => (float) $data['lng'],
-                'accuracyM' => $data['accuracyM'] ?? ($location['accuracyM'] ?? null),
-                'heading' => $data['heading'] ?? ($location['heading'] ?? null),
-                'speedKph' => $data['speedKph'] ?? ($location['speedKph'] ?? null),
-                'capturedAt' => now()->toISOString(),
-            ]);
-            $driver->location = $location;
-            $driver->last_location_at = now();
-        } elseif ($driver->availability === 'online' && $driver->last_location_at === null) {
-            $driver->last_location_at = now();
+        $result = DB::transaction(function () use ($driver, $data) {
+            $driver = Driver::where('id', $driver->id)->lockForUpdate()->firstOrFail();
+            $activeTrip = $this->activeTrip($driver->id);
+            $requested = $data['availability'];
+
+            if ($activeTrip) {
+                if ($requested === 'offline') {
+                    return ['error' => response()->json([
+                        'ok' => false,
+                        'code' => 'ACTIVE_TRIP',
+                        'message' => 'You have an active trip. Complete or cancel the trip before going offline.',
+                    ], 409), 'driver' => $driver];
+                }
+                $driver->availability = 'busy';
+                $driver->connection_status = 'connected';
+                $driver->active_trip_id = $activeTrip->id;
+                $driver->offline_reason = null;
+            } else {
+                if ($requested === 'offline') {
+                    $driver->availability = 'offline';
+                    $driver->connection_status = 'disconnected';
+                    $driver->active_trip_id = null;
+                    $driver->offline_reason = 'manual';
+                } else {
+                    // online/busy requested while no active trip => online (available)
+                    $driver->availability = 'online';
+                    $driver->connection_status = 'connected';
+                    $driver->active_trip_id = null;
+                    $driver->offline_reason = null;
+                }
+            }
+
+            $this->applyLocation($driver, $data);
+            $driver->last_heartbeat_at = now();
+            $driver->last_seen_at = now();
+            $driver->save();
+            return ['driver' => $driver->fresh()];
+        });
+
+        if (isset($result['error'])) {
+            return $result['error'];
         }
 
-        $driver->save();
-        $payload = $this->payload($driver->fresh(), $ably);
-        $this->publish($ably, $driver, $payload, 'availability.changed');
+        $payload = $this->payload($result['driver'], $ably);
+        $this->publish($ably, $result['driver'], $payload, 'availability.changed');
 
         return response()->json(['data' => $payload]);
     }
 
     public function heartbeat(Request $request, AblyService $ably): JsonResponse
     {
-        $driver = $this->freshen($request->attributes->get('driver'));
+        $driver = $request->attributes->get('driver');
 
         $data = $request->validate([
             'lat' => ['nullable', 'numeric', 'between:-90,90'],
@@ -143,40 +170,49 @@ class DriverAvailabilityController extends Controller
             'heading' => ['nullable', 'numeric', 'between:-360,360'],
             'speedKph' => ['nullable', 'numeric', 'min:0', 'max:400'],
             'availability' => ['nullable', 'in:online,offline,busy'],
+            // connection status from client is informational only; server is authority.
+            'connectionStatus' => ['nullable', 'string', 'max:30'],
         ]);
 
-        $changed = false;
-        $location = is_array($driver->location) ? $driver->location : [];
-        if (isset($data['lat'], $data['lng'])) {
-            $location = array_merge($location, [
-                'lat' => (float) $data['lat'],
-                'lng' => (float) $data['lng'],
-                'accuracyM' => $data['accuracyM'] ?? ($location['accuracyM'] ?? null),
-                'heading' => $data['heading'] ?? ($location['heading'] ?? null),
-                'speedKph' => $data['speedKph'] ?? ($location['speedKph'] ?? null),
-                'capturedAt' => now()->toISOString(),
-            ]);
-            $driver->location = $location;
-            $driver->last_location_at = now();
-            $changed = true;
-        }
+        $payload = DB::transaction(function () use ($driver, $data, $ably) {
+            $driver = Driver::where('id', $driver->id)->lockForUpdate()->firstOrFail();
+            $activeTrip = $this->activeTrip($driver->id);
+            $driver = $this->freshenLocked($driver, $activeTrip);
 
-        if (isset($data['availability'])) {
-            $driver->availability = $data['availability'];
-            $changed = true;
-        }
+            // Never resurrect an explicitly/offline-timed-out driver via heartbeat alone.
+            // Reconnect after auto-offline requires explicit online action.
+            $wasOffline = ($driver->availability === 'offline');
 
-        if (! $changed) {
-            $driver->forceFill(['updated_at' => now()])->save();
-        } else {
-            if ($driver->availability === 'online' && $driver->last_location_at === null) {
-                $driver->last_location_at = now();
+            $this->applyLocation($driver, $data);
+            $driver->last_heartbeat_at = now();
+            $driver->last_seen_at = now();
+
+            if ($activeTrip) {
+                $driver->availability = 'busy';
+                $driver->connection_status = 'connected';
+                $driver->active_trip_id = $activeTrip->id;
+                $driver->offline_reason = null;
+            } elseif ($wasOffline) {
+                // Keep offline, but record heartbeat as seen (do not make available).
+                $driver->connection_status = 'disconnected';
+                $driver->active_trip_id = null;
+            } else {
+                // Driver was online/busy-available; heartbeat keeps them connected.
+                $driver->availability = 'online';
+                $driver->connection_status = 'connected';
+                $driver->active_trip_id = null;
+                $driver->offline_reason = null;
             }
-            $driver->save();
-        }
 
-        $payload = $this->payload($driver->fresh(), $ably);
-        $this->publish($ably, $driver, $payload, 'driver.heartbeat');
+            $driver->save();
+            return $this->payload($driver->fresh(), $ably);
+        });
+
+        // Publish lightweight heartbeat/presence (non-blocking best effort).
+        try {
+            $fresh = Driver::find($driver->id);
+            if ($fresh) $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
+        } catch (\Throwable $e) { report($e); }
 
         return response()->json(['data' => $payload]);
     }
@@ -194,40 +230,113 @@ class DriverAvailabilityController extends Controller
         }
     }
 
-    private function freshen(Driver $driver): Driver
+    private function activeTrip(string $driverId): ?Ride
     {
-        $driver->refresh();
-        $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
-        $lastSeen = $driver->last_location_at ?: $driver->updated_at;
-        if ($driver->availability === 'online' && $lastSeen instanceof Carbon && $lastSeen->lt(now()->subSeconds($staleAfter))) {
-            $driver->availability = 'offline';
+        return Ride::where('driver_id', $driverId)
+            ->whereIn('status', ['accepted', 'in_progress'])
+            ->orderByDesc('created_at')
+            ->first();
+    }
+
+    private function staleAfterSeconds(): int
+    {
+        // Spec default 3 minutes; configurable.
+        return max(60, (int) config('services.ably.stale_timeout_seconds', 180));
+    }
+
+    private function freshen(string $driverId, AblyService $ably): Driver
+    {
+        return DB::transaction(function () use ($driverId) {
+            $driver = Driver::where('id', $driverId)->lockForUpdate()->firstOrFail();
+            $activeTrip = $this->activeTrip($driver->id);
+            $driver = $this->freshenLocked($driver, $activeTrip);
             $driver->save();
-            $driver->refresh();
+            return $driver->fresh();
+        });
+    }
+
+    private function freshenLocked(Driver $driver, ?Ride $activeTrip): Driver
+    {
+        $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
+        $staleAfter = $this->staleAfterSeconds();
+        $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
+
+        if ($activeTrip) {
+            $driver->availability = 'busy';
+            $driver->active_trip_id = $activeTrip->id;
+            // Critical: active trip never becomes offline because of connectivity.
+            $driver->connection_status = $isStale ? 'disconnected' : 'connected';
+            $driver->offline_reason = null;
+            return $driver;
         }
+
+        // No active trip.
+        $driver->active_trip_id = null;
+        if ($driver->availability === 'online' || $driver->availability === 'busy') {
+            if ($isStale) {
+                $driver->availability = 'offline';
+                $driver->connection_status = 'disconnected';
+                $driver->offline_reason = $driver->offline_reason ?: 'heartbeat_timeout';
+            } else {
+                $driver->availability = 'online';
+                $driver->connection_status = 'connected';
+            }
+        } else {
+            $driver->availability = 'offline';
+            $driver->connection_status = 'disconnected';
+        }
+
         return $driver;
+    }
+
+    private function applyLocation(Driver $driver, array $data): void
+    {
+        $location = is_array($driver->location) ? $driver->location : [];
+        if (isset($data['lat'], $data['lng'])) {
+            $location = array_merge($location, [
+                'lat' => (float) $data['lat'],
+                'lng' => (float) $data['lng'],
+                'accuracyM' => $data['accuracyM'] ?? ($location['accuracyM'] ?? null),
+                'heading' => $data['heading'] ?? ($location['heading'] ?? null),
+                'speedKph' => $data['speedKph'] ?? ($location['speedKph'] ?? null),
+                'capturedAt' => now()->toISOString(),
+            ]);
+            $driver->location = $location;
+            $driver->last_location_at = now();
+        }
     }
 
     private function payload(Driver $driver, AblyService $ably): array
     {
-        $lastSeen = $driver->last_location_at ?: $driver->updated_at;
-        $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
+        $activeTrip = $this->activeTrip($driver->id);
+        $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
+        $staleAfter = $this->staleAfterSeconds();
         $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
-        $isOnline = ($driver->availability === 'online') && ! $isStale;
+        $onTrip = $activeTrip !== null || $driver->availability === 'busy' && $driver->active_trip_id;
+        $isOnlineAvailable = ($driver->availability === 'online') && ! $isStale;
 
-        $onTrip = \App\Models\Ride::where('driver_id', $driver->id)->whereIn('status', ['accepted','in_progress'])->exists();
-        $availability = $onTrip ? 'on_trip' : ($isOnline ? 'online' : ($driver->availability ?: 'offline'));
+        $availability = $activeTrip ? 'on_trip' : ($isOnlineAvailable ? 'online' : 'offline');
+        $connectionStatus = $activeTrip
+            ? ($isStale ? 'disconnected' : 'connected')
+            : ($availability === 'online' ? 'connected' : 'disconnected');
+
         return [
             'driverId' => $driver->id,
             'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
             'phone' => $driver->phone,
             'availability' => $availability,
-            'isOnline' => $isOnline,
-            'onTrip' => $onTrip,
+            'connectionStatus' => $connectionStatus,
+            'isOnline' => $isOnlineAvailable,
+            'onTrip' => (bool) $activeTrip,
+            'activeTripId' => $activeTrip?->id,
             'isStale' => $isStale,
+            'lastHeartbeatAt' => optional($driver->last_heartbeat_at)->toISOString(),
             'lastSeenAt' => $lastSeen?->toISOString(),
+            'lastLocationAt' => optional($driver->last_location_at)->toISOString(),
             'location' => $driver->location,
             'vehicleType' => $driver->vehicle_type,
             'serviceTypes' => $driver->service_types ?? [],
+            'offlineReason' => $driver->offline_reason,
             'realtime' => [
                 'enabled' => $ably->enabled(),
                 'channel' => $ably->prefix() . ':driver:' . $driver->id,

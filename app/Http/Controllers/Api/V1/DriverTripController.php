@@ -190,6 +190,11 @@ class DriverTripController extends Controller
 
         try {
             $driver->availability = 'busy';
+            $driver->connection_status = 'connected';
+            $driver->active_trip_id = $ride->id;
+            $driver->last_heartbeat_at = now();
+            $driver->last_seen_at = now();
+            $driver->offline_reason = null;
             $driver->save();
             $ably = app(\App\Services\AblyService::class);
             if ($ably->enabled()) {
@@ -198,11 +203,14 @@ class DriverTripController extends Controller
                     'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
                     'phone' => $driver->phone,
                     'availability' => 'on_trip',
+                    'connectionStatus' => 'connected',
                     'isOnline' => true,
                     'onTrip' => true,
+                    'activeTripId' => $ride->id,
                     'lastSeenAt' => now()->toISOString(),
                 ];
                 $ably->publish($ably->prefix() . ':drivers', 'availability.changed', $payload);
+                $ably->publish($ably->prefix() . ':drivers', 'trip.started', $payload);
             }
         } catch (\Throwable $e) { report($e); }
 
@@ -491,20 +499,44 @@ class DriverTripController extends Controller
         try {
             $driver = $request->attributes->get('driver');
             if ($driver) {
-                $driver->availability = 'online';
+                $driver = \App\Models\Driver::where('id', $driver->id)->lockForUpdate()->first() ?? $driver;
+                $hasOtherActiveTrip = \App\Models\Ride::where('driver_id', $driver->id)
+                    ->whereIn('status', ['accepted','in_progress'])
+                    ->where('id', '!=', $ride->id)
+                    ->exists();
+                $wasManualOffline = $driver->offline_reason === 'manual';
+                if ($hasOtherActiveTrip) {
+                    $driver->availability = 'busy';
+                    $driver->connection_status = 'connected';
+                } elseif ($wasManualOffline) {
+                    $driver->availability = 'offline';
+                    $driver->connection_status = 'disconnected';
+                    $driver->active_trip_id = null;
+                } else {
+                    $driver->availability = 'online';
+                    $driver->connection_status = 'connected';
+                    $driver->active_trip_id = null;
+                    $driver->offline_reason = null;
+                }
+                $driver->last_heartbeat_at = now();
+                $driver->last_seen_at = now();
                 $driver->last_location_at = now();
                 $driver->save();
                 $ably = app(\App\Services\AblyService::class);
                 if ($ably->enabled()) {
-                    $ably->publish($ably->prefix() . ':drivers', 'availability.changed', [
+                    $payload = [
                         'driverId' => $driver->id,
                         'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
                         'phone' => $driver->phone,
-                        'availability' => 'online',
-                        'isOnline' => true,
-                        'onTrip' => false,
+                        'availability' => $hasOtherActiveTrip ? 'on_trip' : (($driver->availability === 'online') ? 'online' : 'offline'),
+                        'connectionStatus' => $driver->connection_status,
+                        'isOnline' => $driver->availability === 'online',
+                        'onTrip' => $hasOtherActiveTrip,
+                        'activeTripId' => $hasOtherActiveTrip ? $driver->active_trip_id : null,
                         'lastSeenAt' => now()->toISOString(),
-                    ]);
+                    ];
+                    $ably->publish($ably->prefix() . ':drivers', 'availability.changed', $payload);
+                    $ably->publish($ably->prefix() . ':drivers', 'trip.completed', $payload);
                 }
             }
         } catch (\Throwable $e) { report($e); }

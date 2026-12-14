@@ -444,11 +444,14 @@ onBeforeUnmount(() => {
       </template>
 
       <template #cell-availability="{ row }">
-        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize"
-          :class="statusOf(row)==='online' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : statusOf(row)==='on_trip' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'">
-          <span class="h-1.5 w-1.5 rounded-full" :class="statusOf(row)==='online' ? 'bg-emerald-500 animate-pulse' : statusOf(row)==='on_trip' ? 'bg-amber-500 animate-pulse' : 'bg-neutral-500'"></span>
-          {{ statusOf(row) === 'on_trip' ? 'On Trip' : statusOf(row) }}
-        </span>
+        <div class="space-y-1">
+          <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize"
+            :class="statusOf(row)==='online' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : statusOf(row)==='on_trip' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'">
+            <span class="h-1.5 w-1.5 rounded-full" :class="statusOf(row)==='online' ? 'bg-emerald-500 animate-pulse' : statusOf(row)==='on_trip' ? 'bg-amber-500 animate-pulse' : 'bg-neutral-500'"></span>
+            {{ statusOf(row) === 'on_trip' ? (row.connectionStatus === 'disconnected' ? 'On Trip ? Connection Lost' : 'On Trip') : statusOf(row) === 'online' ? (row.connectionStatus === 'disconnected' ? 'Reconnecting / Connection Lost' : 'Online') : 'Offline' }}
+          </span>
+          <div v-if="row.activeTripId" class="text-[10px] text-neutral-500 dark:text-neutral-400">Trip: {{ row.activeTripId }}</div>
+        </div>
       </template>
 
       <template #cell-verificationStatus="{ row }">
