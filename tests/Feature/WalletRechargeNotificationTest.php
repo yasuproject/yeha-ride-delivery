@@ -67,15 +67,15 @@ class WalletRechargeNotificationTest extends TestCase
         $this->assertSame('APPROVED', $approved->status);
         $this->assertDatabaseHas('driver_notifications', [
             'driver_id' => $driver->id,
-            'title' => 'Recharge approved',
+            'title' => 'Payment Received',
             'category' => 'wallet',
             'type' => 'info',
         ]);
         $this->assertCount(1, $fcm->ownerCalls);
         $this->assertSame('driver', $fcm->ownerCalls[0]['ownerType']);
         $this->assertSame($driver->id, $fcm->ownerCalls[0]['ownerId']);
-        $this->assertSame('Wallet recharge approved', $fcm->ownerCalls[0]['title']);
-        $this->assertStringContainsString('2,500.00 ETB', $fcm->ownerCalls[0]['body']);
+        $this->assertSame('Payment Received', $fcm->ownerCalls[0]['title']);
+        $this->assertStringContainsString('credited with 2,500.00 ETB', $fcm->ownerCalls[0]['body']);
         $this->assertStringContainsString('3,500.00 ETB', $fcm->ownerCalls[0]['body']);
         $this->assertSame('wallet_recharge', $fcm->ownerCalls[0]['data']['type']);
         $this->assertSame('APPROVED', $fcm->ownerCalls[0]['data']['status']);

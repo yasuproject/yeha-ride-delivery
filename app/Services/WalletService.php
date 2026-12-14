@@ -183,8 +183,8 @@ class WalletService
                 'meta' => ['bankId' => $request->bank_id, 'transactionReference' => $request->transaction_reference],
             ]);
             $this->audit($driver->company_id, $driver->id, $adminId, 'admin', 'recharge_approved', 'wallet_recharge_request', $request->id, $before, $wallet->fresh()->toArray(), null);
-            $this->notify($driver, 'Recharge approved', 'Your wallet recharge of ' . number_format($amount, 2) . ' ETB was approved.', 'wallet', ['requestId' => $request->id, 'status' => 'APPROVED', 'balance' => $new]);
-            app(FcmService::class)->sendToOwner('driver', $driver->id, 'Wallet recharge approved', 'Your wallet recharge of ' . number_format($amount, 2) . ' ETB was approved. New balance: ' . number_format($new, 2) . ' ETB.', ['type' => 'wallet_recharge', 'requestId' => $request->id, 'status' => 'APPROVED', 'balance' => (string)$new]);
+            $this->notify($driver, 'Payment Received', 'Your wallet has been credited with ' . number_format($amount, 2) . ' ETB. New balance: ' . number_format($new, 2) . ' ETB.', 'wallet', ['requestId' => $request->id, 'status' => 'APPROVED', 'balance' => $new]);
+            app(FcmService::class)->sendToOwner('driver', $driver->id, 'Payment Received', 'Your wallet has been credited with ' . number_format($amount, 2) . ' ETB. New balance: ' . number_format($new, 2) . ' ETB.', ['type' => 'wallet_recharge', 'requestId' => $request->id, 'status' => 'APPROVED', 'balance' => (string)$new]);
             return $request->fresh();
         });
     }
