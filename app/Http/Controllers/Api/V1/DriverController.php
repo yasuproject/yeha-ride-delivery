@@ -48,8 +48,17 @@ class DriverController extends Controller
             $wallets = \App\Models\DriverWallet::whereIn('driver_id', $ids)->get()->keyBy('driver_id');
         }
 
+        $activeTripDriverIds = [];
+        if (!empty($ids)) {
+            $activeTripDriverIds = \App\Models\Ride::whereIn('driver_id', $ids)
+                ->whereIn('status', ['accepted', 'in_progress'])
+                ->pluck('driver_id')
+                ->all();
+            $activeTripDriverIds = array_flip($activeTripDriverIds);
+        }
+
         return response()->json([
-            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets) {
+            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTripDriverIds) {
                 $row = $stats->get($driver->id);
                 $wallet = $wallets->get($driver->id);
                 $payload = $driver->toApiArray();
@@ -58,6 +67,10 @@ class DriverController extends Controller
                 $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
                 $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
                 $payload['companyEarnings'] = round((float) ($row->company_earnings ?? 0), 2);
+                $payload['onTrip'] = isset($activeTripDriverIds[$driver->id]);
+                if ($payload['onTrip']) {
+                    $payload['availability'] = 'on_trip';
+                }
                 return $payload;
             }),
         ]);

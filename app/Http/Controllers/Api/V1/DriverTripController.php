@@ -188,6 +188,24 @@ class DriverTripController extends Controller
             ]);
         }
 
+        try {
+            $driver->availability = 'busy';
+            $driver->save();
+            $ably = app(\App\Services\AblyService::class);
+            if ($ably->enabled()) {
+                $payload = [
+                    'driverId' => $driver->id,
+                    'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
+                    'phone' => $driver->phone,
+                    'availability' => 'on_trip',
+                    'isOnline' => true,
+                    'onTrip' => true,
+                    'lastSeenAt' => now()->toISOString(),
+                ];
+                $ably->publish($ably->prefix() . ':drivers', 'availability.changed', $payload);
+            }
+        } catch (\Throwable $e) { report($e); }
+
         return response()->json([
             'data' => $ride->toApiArray(),
             'fare' => $breakdown,
@@ -469,6 +487,27 @@ class DriverTripController extends Controller
             'commissionAmount' => $ride->commission_amount,
             'completedAt' => optional($ride->completed_at)->toISOString(),
         ]);
+
+        try {
+            $driver = $request->attributes->get('driver');
+            if ($driver) {
+                $driver->availability = 'online';
+                $driver->last_location_at = now();
+                $driver->save();
+                $ably = app(\App\Services\AblyService::class);
+                if ($ably->enabled()) {
+                    $ably->publish($ably->prefix() . ':drivers', 'availability.changed', [
+                        'driverId' => $driver->id,
+                        'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
+                        'phone' => $driver->phone,
+                        'availability' => 'online',
+                        'isOnline' => true,
+                        'onTrip' => false,
+                        'lastSeenAt' => now()->toISOString(),
+                    ]);
+                }
+            }
+        } catch (\Throwable $e) { report($e); }
 
         return response()->json([
             'data' => $ride->toApiArray(),

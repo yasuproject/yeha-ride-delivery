@@ -60,6 +60,41 @@ class DriverAvailabilityController extends Controller
         ]);
     }
 
+    public function adminConfig(Request $request, AblyService $ably): JsonResponse
+    {
+        $user = $request->user();
+        $clientId = 'admin:' . ($user?->id ?? 'dashboard');
+        return response()->json([
+            'data' => array_merge($ably->configForClient(), [
+                'clientId' => $clientId,
+            ]),
+        ]);
+    }
+
+    public function adminToken(Request $request, AblyService $ably): JsonResponse
+    {
+        if (! $ably->enabled()) {
+            return response()->json(['ok' => false, 'message' => 'Realtime is not configured.'], 503);
+        }
+        $user = $request->user();
+        $clientId = 'admin:' . ($user?->id ?? 'dashboard');
+        $capability = [
+            $ably->prefix() . ':drivers' => ['subscribe', 'presence'],
+            $ably->prefix() . ':dispatch' => ['subscribe', 'publish'],
+            $ably->prefix() . ':driver:*' => ['subscribe', 'presence'],
+        ];
+        return response()->json([
+            'data' => [
+                'tokenRequest' => $ably->tokenRequest($clientId, $capability),
+                'clientId' => $clientId,
+                'channels' => [
+                    'drivers' => $ably->prefix() . ':drivers',
+                    'dispatch' => $ably->prefix() . ':dispatch',
+                ],
+            ],
+        ]);
+    }
+
     public function update(Request $request, AblyService $ably): JsonResponse
     {
         $driver = $request->attributes->get('driver');
@@ -179,12 +214,15 @@ class DriverAvailabilityController extends Controller
         $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
         $isOnline = ($driver->availability === 'online') && ! $isStale;
 
+        $onTrip = \App\Models\Ride::where('driver_id', $driver->id)->whereIn('status', ['accepted','in_progress'])->exists();
+        $availability = $onTrip ? 'on_trip' : ($isOnline ? 'online' : ($driver->availability ?: 'offline'));
         return [
             'driverId' => $driver->id,
             'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
             'phone' => $driver->phone,
-            'availability' => $isOnline ? 'online' : ($driver->availability ?: 'offline'),
+            'availability' => $availability,
             'isOnline' => $isOnline,
+            'onTrip' => $onTrip,
             'isStale' => $isStale,
             'lastSeenAt' => $lastSeen?->toISOString(),
             'location' => $driver->location,

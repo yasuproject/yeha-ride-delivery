@@ -1,5 +1,5 @@
 ﻿<script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Plus, Star } from 'lucide-vue-next';
 import DataTable from '@/components/tables/DataTable.vue';
@@ -88,12 +88,18 @@ function toggleServiceType(type) {
   }
 }
 
+const statusOf = (d) => (d?.availability === 'on_trip' || d?.onTrip) ? 'on_trip' : (d?.availability || 'offline');
 const filteredDrivers = computed(() => {
-  if (filterMode.value === 'online') return drivers.value.filter((d) => d.availability === 'online');
+  if (filterMode.value === 'online') return drivers.value.filter((d) => statusOf(d) === 'online');
+  if (filterMode.value === 'on_trip') return drivers.value.filter((d) => statusOf(d) === 'on_trip');
+  if (filterMode.value === 'offline') return drivers.value.filter((d) => statusOf(d) === 'offline' || statusOf(d) === 'busy');
   if (filterMode.value === 'pending') return drivers.value.filter((d) => d.verificationStatus === 'pending');
   if (filterMode.value === 'suspended') return drivers.value.filter((d) => d.verificationStatus === 'suspended');
   return drivers.value;
 });
+const onlineCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'online').length);
+const onTripCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'on_trip').length);
+const offlineCount = computed(() => drivers.value.filter((d) => ['offline','busy'].includes(statusOf(d))).length);
 
 const columns = computed(() => [
   { key: 'name', label: t('drivers.title'), sortable: true },
@@ -107,14 +113,133 @@ const columns = computed(() => [
   { key: 'walletBalance', label: t('drivers.wallet'), align: 'right', sortable: true },
 ]);
 
-async function loadDrivers() {
-  loading.value = true;
+const realtimeState = ref('connecting'); // connecting | live | polling | offline
+const lastUpdatedAt = ref(null);
+let pollTimer = null;
+let ablyClient = null;
+let ablyChannel = null;
+
+function cacheKey() { return `drivers_cache_${tenantStore.activeCompanyId || 'all'}`; }
+function loadCache() {
   try {
-    drivers.value = await driverService.list(tenantStore.activeCompanyId);
+    const raw = localStorage.getItem(cacheKey());
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.data)) {
+      drivers.value = parsed.data;
+      lastUpdatedAt.value = parsed.at || null;
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+function saveCache(list) {
+  try { localStorage.setItem(cacheKey(), JSON.stringify({ at: new Date().toISOString(), data: list })); } catch (_) {}
+}
+
+async function loadDrivers(opts = {}) {
+  const silent = !!opts.silent;
+  if (!silent) loading.value = drivers.value.length === 0;
+  try {
+    const list = await driverService.list(tenantStore.activeCompanyId);
+    drivers.value = Array.isArray(list) ? list : [];
+    lastUpdatedAt.value = new Date().toISOString();
+    saveCache(drivers.value);
+    if (realtimeState.value !== 'live') realtimeState.value = ablyClient ? 'polling' : realtimeState.value;
+  } catch (e) {
+    if (!drivers.value.length) loadCache();
+    if (realtimeState.value !== 'live') realtimeState.value = 'offline';
+    if (!silent) toastStore.push({ title: 'Network issue', description: 'Showing cached drivers data if available.', variant: 'warning' });
   } finally {
     loading.value = false;
   }
 }
+
+function upsertDriver(payload) {
+  if (!payload) return;
+  const id = payload.driverId || payload.id;
+  if (!id) return;
+  const idx = drivers.value.findIndex((d) => d.id === id);
+  const normalized = {
+    ...(idx >= 0 ? drivers.value[idx] : {}),
+    id,
+    name: payload.name || (idx >= 0 ? drivers.value[idx].name : 'Driver'),
+    phone: payload.phone || (idx >= 0 ? drivers.value[idx].phone : ''),
+    availability: payload.availability || (payload.isOnline ? 'online' : 'offline'),
+    onTrip: !!payload.onTrip || payload.availability === 'on_trip',
+    location: payload.location || (idx >= 0 ? drivers.value[idx].location : null),
+    lastSeenAt: payload.lastSeenAt || (idx >= 0 ? drivers.value[idx].lastSeenAt : null),
+  };
+  if (normalized.onTrip) normalized.availability = 'on_trip';
+  if (idx >= 0) drivers.value[idx] = { ...drivers.value[idx], ...normalized };
+  else drivers.value.unshift(normalized);
+  saveCache(drivers.value);
+}
+
+async function startRealtime() {
+  try {
+    const { data } = await (await import('@/services/api')).httpClient.get('/admin/realtime/config');
+    const cfg = data?.data || data || {};
+    if (!cfg.enabled) {
+      realtimeState.value = 'polling';
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      if (window.Ably) return resolve();
+      const s = document.createElement('script');
+      s.src = 'https://cdn.ably.com/lib/ably.min-1.js';
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    const { httpClient } = await import('@/services/api');
+    ablyClient = new window.Ably.Realtime({
+      authCallback: async (_, callback) => {
+        try {
+          const tokenRes = await httpClient.post('/admin/realtime/ably-token');
+          callback(null, tokenRes.data?.data?.tokenRequest || tokenRes.data?.tokenRequest);
+        } catch (err) {
+          callback(err?.message || 'Ably token error', null);
+        }
+      },
+    });
+    ablyClient.connection.on((stateChange) => {
+      if (stateChange?.current === 'connected') realtimeState.value = 'live';
+      else if (stateChange?.current === 'disconnected' || stateChange?.current === 'suspended') realtimeState.value = 'polling';
+      else if (stateChange?.current === 'failed' || stateChange?.current === 'closed') realtimeState.value = 'polling';
+    });
+    const channelName = cfg.channels?.drivers || `${cfg.channelPrefix || 'yeha'}:drivers`;
+    ablyChannel = ablyClient.channels.get(channelName);
+    ablyChannel.subscribe((msg) => {
+      const p = msg?.data || {};
+      // event types from backend: availability.changed, driver.heartbeat
+      upsertDriver(p);
+      // when heartbeat/availability arrives, refresh counts quickly but keep it light
+      realtimeState.value = 'live';
+    });
+    realtimeState.value = 'live';
+  } catch (e) {
+    console.warn('Ably realtime unavailable, falling back to polling', e);
+    realtimeState.value = 'polling';
+  }
+}
+
+function stopRealtime() {
+  try { ablyChannel?.unsubscribe(); } catch (_) {}
+  try { ablyClient?.close(); } catch (_) {}
+  ablyChannel = null;
+  ablyClient = null;
+}
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    loadDrivers({ silent: true });
+  }, 10000);
+}
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
 async function handleCreateDriver() {
   const phone = normalizeEthiopianPhone(newDriver.value.phone);
@@ -243,25 +368,44 @@ async function deleteDriver(driver) {
   }
 }
 
-onMounted(loadDrivers);
-watch(() => tenantStore.activeCompanyId, loadDrivers);
+onMounted(async () => {
+  loadCache();
+  await loadDrivers();
+  startPolling();
+  startRealtime();
+});
+watch(() => tenantStore.activeCompanyId, async () => {
+  loadCache();
+  await loadDrivers();
+});
+onBeforeUnmount(() => {
+  stopPolling();
+  stopRealtime();
+});
 </script>
 
 <template>
   <div class="space-y-4">
     <DataTable :columns="columns" :rows="filteredDrivers" :loading="loading" @row-click="(d) => (selectedDriver = d)">
       <template #toolbar>
-        <div class="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800">
-          <button
-            v-for="tab in ['all', 'online', 'pending', 'suspended']"
-            :key="tab"
-            type="button"
-            @click="filterMode = tab"
-            class="rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors"
-            :class="filterMode === tab ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white' : 'text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white'"
-          >
-            {{ tab === 'all' ? t('app.all') : t(`statuses.${tab}`) }}
-          </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800">
+            <button
+              v-for="tab in ['all', 'online', 'on_trip', 'offline', 'pending', 'suspended']"
+              :key="tab"
+              type="button"
+              @click="filterMode = tab"
+              class="rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors"
+              :class="filterMode === tab ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white' : 'text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white'"
+            >
+              {{ tab === 'all' ? t('app.all') : tab === 'on_trip' ? `On Trip (${onTripCount})` : tab === 'online' ? `Online (${onlineCount})` : tab === 'offline' ? `Offline (${offlineCount})` : t(`statuses.${tab}`) }}
+            </button>
+          </div>
+          <div class="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold dark:border-neutral-700 dark:bg-neutral-900">
+            <span class="h-2 w-2 rounded-full" :class="realtimeState==='live' ? 'bg-emerald-500 animate-pulse' : realtimeState==='connecting' || realtimeState==='polling' ? 'bg-amber-500 animate-pulse' : 'bg-red-500'"></span>
+            <span>{{ realtimeState==='live' ? 'Real-time (Ably)' : realtimeState==='connecting' ? 'Connecting...' : realtimeState==='polling' ? 'Live polling' : 'Offline cache' }}</span>
+            <span v-if="lastUpdatedAt" class="text-neutral-500 dark:text-neutral-400">? {{ new Date(lastUpdatedAt).toLocaleTimeString() }}</span>
+          </div>
         </div>
 
         <button
@@ -300,7 +444,11 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
       </template>
 
       <template #cell-availability="{ row }">
-        <StatusLabel :status="row.availability" />
+        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize"
+          :class="statusOf(row)==='online' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : statusOf(row)==='on_trip' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'">
+          <span class="h-1.5 w-1.5 rounded-full" :class="statusOf(row)==='online' ? 'bg-emerald-500 animate-pulse' : statusOf(row)==='on_trip' ? 'bg-amber-500 animate-pulse' : 'bg-neutral-500'"></span>
+          {{ statusOf(row) === 'on_trip' ? 'On Trip' : statusOf(row) }}
+        </span>
       </template>
 
       <template #cell-verificationStatus="{ row }">
@@ -356,7 +504,7 @@ watch(() => tenantStore.activeCompanyId, loadDrivers);
 
         <div class="grid grid-cols-2 gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Status</div><div class="mt-1"><StatusLabel :status="selectedDriver.verificationStatus || 'pending'" /></div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Availability</div><div class="mt-1 font-semibold capitalize">{{ selectedDriver.availability || 'offline' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Availability</div><div class="mt-1 font-semibold capitalize">{{ statusOf(selectedDriver) === 'on_trip' ? 'On Trip' : (statusOf(selectedDriver) || 'offline') }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>

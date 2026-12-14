@@ -188,5 +188,9 @@ Route::prefix('v1')->group(function () {
         Route::get('audit-logs', [SettingController::class, 'auditLogs']);
         Route::get('settings/fcm', [SettingController::class, 'getFcmSettings']);
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
+
+        // Admin realtime (Ably)
+        Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
+        Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
     });
 });
