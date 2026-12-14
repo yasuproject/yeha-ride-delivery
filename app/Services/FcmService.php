@@ -30,8 +30,8 @@ class FcmService
         }
     }
 
-    /** @param array<string,string> $data */
-    public function sendToToken(string $token, string $title, string $body, array $data = []): void
+    /** @param array<string,string> $data @return array{ok:bool,skipped?:bool,error?:string} */
+    public function sendToToken(string $token, string $title, string $body, array $data = []): array
     {
         $cfg = $this->config();
         $projectId = (string) ($cfg['projectId'] ?? '');
@@ -42,21 +42,20 @@ class FcmService
 
         if (!$enabled) {
             Log::info('FCM skipped: disabled in settings.', ['title' => $title]);
-            return;
+            return ['ok' => false, 'skipped' => true, 'error' => 'disabled'];
         }
 
         // Prefer HTTP v1 when service account is configured.
         if ($serviceAccountJson !== '' || $serviceAccountPath !== '') {
-            $this->sendV1($token, $title, $body, $data, $serviceAccountPath, $projectId, $serviceAccountJson);
-            return;
+            return $this->sendV1($token, $title, $body, $data, $serviceAccountPath, $projectId, $serviceAccountJson);
         }
 
         if ($serverKey === '') {
             Log::warning('FCM skipped: set FCM_SERVER_KEY or FIREBASE_CREDENTIALS/service account JSON in dashboard settings.', ['title' => $title]);
-            return;
+            return ['ok' => false, 'skipped' => true, 'error' => 'missing_fcm_credentials'];
         }
 
-        $this->sendLegacy($token, $title, $body, $data, $serverKey);
+        return $this->sendLegacy($token, $title, $body, $data, $serverKey);
     }
 
     /** @return array<string,mixed> */
@@ -85,8 +84,8 @@ class FcmService
         return $cfg;
     }
 
-    /** @param array<string,string> $data */
-    private function sendLegacy(string $token, string $title, string $body, array $data, string $serverKey): void
+    /** @param array<string,string> $data @return array{ok:bool,skipped?:bool,error?:string} */
+    private function sendLegacy(string $token, string $title, string $body, array $data, string $serverKey): array
     {
         try {
             $channel = $this->channelFor($data);
@@ -112,16 +111,18 @@ class FcmService
                 ->post('https://fcm.googleapis.com/fcm/send', $payload);
             if ($res->failed()) {
                 Log::warning('FCM legacy send failed', ['status' => $res->status(), 'body' => $res->body()]);
-            } else {
-                Log::info('FCM legacy send ok', ['status' => $res->status(), 'body' => $res->json()]);
+                return ['ok' => false, 'error' => 'legacy_http_' . $res->status()];
             }
+            Log::info('FCM legacy send ok', ['status' => $res->status(), 'body' => $res->json()]);
+            return ['ok' => true];
         } catch (\Throwable $e) {
             Log::warning('FCM legacy send exception', ['error' => $e->getMessage()]);
+            return ['ok' => false, 'error' => $e->getMessage()];
         }
     }
 
-    /** @param array<string,string> $data */
-    private function sendV1(string $token, string $title, string $body, array $data, string $serviceAccountPath, string $projectId = '', string $serviceAccountJson = ''): void
+    /** @param array<string,string> $data @return array{ok:bool,skipped?:bool,error?:string} */
+    private function sendV1(string $token, string $title, string $body, array $data, string $serviceAccountPath, string $projectId = '', string $serviceAccountJson = ''): array
     {
         try {
             $sa = null;
@@ -136,21 +137,21 @@ class FcmService
                 }
                 if (!is_file($path)) {
                     Log::warning('FCM v1 skipped: service account file not found', ['path' => $serviceAccountPath]);
-                    return;
+                    return ['ok' => false, 'skipped' => true, 'error' => 'service_account_file_not_found'];
                 }
                 $sa = json_decode((string) file_get_contents($path), true);
             }
             if (!is_array($sa) || empty($sa['client_email']) || empty($sa['private_key'])) {
                 Log::warning('FCM v1 skipped: invalid service account json');
-                return;
+                return ['ok' => false, 'skipped' => true, 'error' => 'invalid_service_account'];
             }
             $projectId = $projectId ?: (string) ($sa['project_id'] ?? '');
             if ($projectId === '') {
                 Log::warning('FCM v1 skipped: missing project id');
-                return;
+                return ['ok' => false, 'skipped' => true, 'error' => 'missing_project_id'];
             }
             $accessToken = $this->getAccessToken($sa);
-            if ($accessToken === null) return;
+            if ($accessToken === null) return ['ok' => false, 'error' => 'access_token_failed'];
 
             $channel = $this->channelFor($data);
             $sound = $this->soundFor($data);
@@ -211,11 +212,13 @@ class FcmService
                 if (in_array($err, ['UNREGISTERED', 'INVALID_ARGUMENT'], true)) {
                     DeviceToken::where('token', $token)->delete();
                 }
-            } else {
-                Log::info('FCM v1 send ok', ['status' => $res->status()]);
+                return ['ok' => false, 'error' => is_string($err) ? $err : ('http_' . $res->status())];
             }
+            Log::info('FCM v1 send ok', ['status' => $res->status()]);
+            return ['ok' => true];
         } catch (\Throwable $e) {
             Log::warning('FCM v1 send exception', ['error' => $e->getMessage()]);
+            return ['ok' => false, 'error' => $e->getMessage()];
         }
     }
 

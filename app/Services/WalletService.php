@@ -148,10 +148,13 @@ class WalletService
 
     public function approveRecharge(WalletRechargeRequest $request, string $adminId): WalletRechargeRequest
     {
-        return DB::transaction(function () use ($request, $adminId) {
+        $result = DB::transaction(function () use ($request, $adminId) {
             $request = WalletRechargeRequest::where('id', $request->id)->lockForUpdate()->firstOrFail();
-            if ($request->status === 'APPROVED') return $request;
+            if ($request->status === 'APPROVED') {
+                return ['request' => $request, 'already' => true];
+            }
             if ($request->status !== 'PENDING') throw new RuntimeException('INVALID_STATUS');
+
             $driver = Driver::where('id', $request->driver_id)->lockForUpdate()->firstOrFail();
             $wallet = $this->ensureWallet($driver);
             $before = $wallet->toArray();
@@ -168,7 +171,7 @@ class WalletService
             $request->reviewed_at = now();
             $request->save();
 
-            $this->createTransaction([
+            $tx = $this->createTransaction([
                 'driver_id' => $driver->id,
                 'company_id' => $driver->company_id,
                 'wallet_id' => $wallet->id,
@@ -183,10 +186,84 @@ class WalletService
                 'meta' => ['bankId' => $request->bank_id, 'transactionReference' => $request->transaction_reference],
             ]);
             $this->audit($driver->company_id, $driver->id, $adminId, 'admin', 'recharge_approved', 'wallet_recharge_request', $request->id, $before, $wallet->fresh()->toArray(), null);
-            $this->notify($driver, 'Payment Received', 'Your wallet has been credited with ' . number_format($amount, 2) . ' ETB. New balance: ' . number_format($new, 2) . ' ETB.', 'wallet', ['requestId' => $request->id, 'status' => 'APPROVED', 'balance' => $new]);
-            app(FcmService::class)->sendToOwner('driver', $driver->id, 'Payment Received', 'Your wallet has been credited with ' . number_format($amount, 2) . ' ETB. New balance: ' . number_format($new, 2) . ' ETB.', ['type' => 'wallet_recharge', 'requestId' => $request->id, 'status' => 'APPROVED', 'balance' => (string)$new]);
-            return $request->fresh();
+
+            $locale = $this->driverLocale((string) $driver->id);
+            $msg = $this->walletApprovedMessage($amount, $locale);
+            $this->notify($driver, $msg['title'], $msg['body'], 'wallet', [
+                'requestId' => $request->id,
+                'transactionId' => $tx->id ?? null,
+                'status' => 'APPROVED',
+                'balance' => $new,
+            ]);
+
+            return [
+                'request' => $request->fresh(),
+                'already' => false,
+                'driver' => $driver,
+                'amount' => $amount,
+                'newBalance' => $new,
+                'transactionId' => $tx->id ?? null,
+                'title' => $msg['title'],
+                'body' => $msg['body'],
+            ];
         });
+
+        if (!($result['already'] ?? false)) {
+            // Dispatch after successful commit. Delivery failures must not roll back approval.
+            \App\Jobs\SendPushNotificationJob::dispatch(
+                'driver',
+                (string) $result['driver']->id,
+                (string) $result['title'],
+                (string) $result['body'],
+                [
+                    'type' => 'wallet_deposit_approved',
+                    'deposit_id' => (string) $result['request']->id,
+                    'transaction_id' => (string) ($result['transactionId'] ?? ''),
+                    'amount' => (string) $result['amount'],
+                    'currency' => 'ETB',
+                    'screen' => 'wallet',
+                    'status' => 'APPROVED',
+                    'requestId' => (string) $result['request']->id,
+                    'balance' => (string) $result['newBalance'],
+                ]
+            )->afterCommit();
+        }
+
+        return $result['request'];
+    }
+
+    private function driverLocale(string $driverId): string
+    {
+        try {
+            $locale = \App\Models\DeviceToken::where('owner_type', 'driver')
+                ->where('owner_id', $driverId)
+                ->whereNotNull('locale')
+                ->orderByDesc('last_seen_at')
+                ->value('locale');
+            return is_string($locale) && $locale !== '' ? strtolower($locale) : 'en';
+        } catch (\Throwable $e) {
+            return 'en';
+        }
+    }
+
+    /** @return array{title:string,body:string} */
+    private function walletApprovedMessage(float $amount, string $locale): array
+    {
+        $amt = number_format($amount, 2);
+        return match ($locale) {
+            'am' => [
+                'title' => '???? ??? ????! ??',
+                'body' => "?{$amt} ?? ???? ???? ??? ?? ???? ?? ??????",
+            ],
+            'ti' => [
+                'title' => '?? ??? ???? ???! ??',
+                'body' => "?? {$amt} ?? ???? ???? ??? ?? ???? ??? ???? ???",
+            ],
+            default => [
+                'title' => 'Wallet Recharge Approved! ??',
+                'body' => "Your wallet recharge of {$amt} ETB has been approved and credited to your wallet.",
+            ],
+        };
     }
 
     public function rejectRecharge(WalletRechargeRequest $request, string $adminId, string $reason): WalletRechargeRequest

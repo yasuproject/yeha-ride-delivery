@@ -15,8 +15,9 @@ class DeviceTokenController extends Controller
         $data = $request->validate([
             'token' => ['required', 'string', 'max:4096'],
             'platform' => ['nullable', 'string', 'max:30'],
+            'locale' => ['nullable', 'string', 'max:10'],
         ]);
-        $this->upsert('driver', (string) $driver->id, $data['token'], $data['platform'] ?? 'android');
+        $this->upsert('driver', (string) $driver->id, $data['token'], $data['platform'] ?? 'android', $data['locale'] ?? null);
         return response()->json(['ok' => true]);
     }
 
@@ -31,11 +32,15 @@ class DeviceTokenController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    private function upsert(string $ownerType, string $ownerId, string $token, string $platform): void
+    private function upsert(string $ownerType, string $ownerId, string $token, string $platform, ?string $locale = null): void
     {
+        $attrs = ['platform' => $platform, 'last_seen_at' => now()];
+        if (is_string($locale) && $locale !== '') {
+            $attrs['locale'] = strtolower(substr($locale, 0, 10));
+        }
         DeviceToken::updateOrCreate(
             ['owner_type' => $ownerType, 'owner_id' => $ownerId, 'token' => $token],
-            ['platform' => $platform, 'last_seen_at' => now()]
+            $attrs
         );
     }
 }
