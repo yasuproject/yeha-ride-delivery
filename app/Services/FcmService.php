@@ -239,7 +239,7 @@ class FcmService
     private function channelFor(array $data): string
     {
         return ($data['type'] ?? '') === 'wallet_recharge'
-            ? 'yeha_wallet_approvals_v2'
+            ? 'yeha_wallet_approvals_v3'
             : 'yeha_notifications';
     }
 
@@ -248,7 +248,7 @@ class FcmService
     {
         return ($data['type'] ?? '') === 'wallet_recharge' &&
             ($data['status'] ?? '') === 'APPROVED'
-            ? 'wallet_approved'
+            ? 'notification'
             : 'default';
     }
 
