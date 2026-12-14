@@ -60,8 +60,10 @@ class DriverAppController extends Controller
         $tickets = DriverSupportTicket::with('messages')->where('driver_id', $driverId)->orderByDesc('created_at')->limit(50)->get();
 
         $totalEarnings = (float) $completedRides->sum('driver_earnings') + (float) $completedDeliveries->sum('fee_amount');
-        $totalDistanceKm = (float) $completedRides->sum('distance_km') + (float) $completedDeliveries->sum('distance_km');
-        $totalTrips = $completedRides->count() + $completedDeliveries->count();
+        // Match dashboard driver-list metrics (same source of truth).
+        $distanceTrips = $rides->whereIn('status', ['completed', 'in_progress', 'accepted']);
+        $totalDistanceKm = (float) $distanceTrips->sum(fn ($r) => (float) ($r->actual_distance_km ?? $r->distance_km ?? 0));
+        $totalTrips = (int) $distanceTrips->count();
         $todayTrips = $completedRides->filter(fn ($r) => optional($r->created_at)->toDateString() === $today)->count()
             + $completedDeliveries->filter(fn ($d) => optional($d->created_at)->toDateString() === $today)->count();
         $cancelledRides = $rides->where('status', 'cancelled')->count();
