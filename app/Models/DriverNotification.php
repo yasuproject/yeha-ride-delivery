@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 namespace App\Models;
 
@@ -9,7 +9,23 @@ use Illuminate\Database\Eloquent\Model;
 class DriverNotification extends Model
 {
     use ApiModel, HasFactory;
-    protected  = 'driver_notifications';
-    protected  = ['id','driver_id','company_id','title','body','category','type','data','read_at'];
-    protected  = ['data' => 'array', 'read_at' => 'datetime'];
+
+    protected $table = 'driver_notifications';
+
+    protected $fillable = [
+        'id',
+        'driver_id',
+        'company_id',
+        'title',
+        'body',
+        'category',
+        'type',
+        'data',
+        'read_at',
+    ];
+
+    protected $casts = [
+        'data' => 'array',
+        'read_at' => 'datetime',
+    ];
 }

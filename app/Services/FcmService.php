@@ -184,7 +184,10 @@ class FcmService
     /** @param array<string,mixed> $sa */
     private function getAccessToken(array $sa): ?string
     {
-        $now = time();
+        // Google rejects JWTs whose iat/exp are outside its own clock window.
+        // Use the Date header from Google's token endpoint as the signing time
+        // so notifications still work when this server's clock is skewed.
+        $now = $this->googleTime();
         $header = $this->b64url(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
         $claim = $this->b64url(json_encode([
             'iss' => $sa['client_email'],
@@ -201,7 +204,6 @@ class FcmService
         }
         $sig = '';
         $ok = openssl_sign($input, $sig, $key, 'SHA256');
-        openssl_free_key($key);
         if (!$ok) {
             Log::warning('FCM v1: cannot sign jwt');
             return null;
@@ -218,6 +220,21 @@ class FcmService
         }
         $token = $res->json('access_token');
         return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    private function googleTime(): int
+    {
+        try {
+            $res = Http::timeout(5)->head('https://oauth2.googleapis.com/token');
+            $date = $res->header('Date');
+            if (is_string($date) && $date !== '') {
+                $timestamp = strtotime($date);
+                if ($timestamp !== false) return $timestamp;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('FCM v1 could not read Google time', ['error' => $e->getMessage()]);
+        }
+        return time();
     }
 
     private function b64url(string $data): string

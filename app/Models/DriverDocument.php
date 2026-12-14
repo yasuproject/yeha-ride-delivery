@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 namespace App\Models;
 
@@ -9,7 +9,24 @@ use Illuminate\Database\Eloquent\Model;
 class DriverDocument extends Model
 {
     use ApiModel, HasFactory;
-    protected  = 'driver_documents';
-    protected  = ['id','driver_id','company_id','doc_type','status','file_url','file_name','expiry_date','notes','verified_at'];
-    protected  = ['expiry_date' => 'date', 'verified_at' => 'datetime'];
+
+    protected $table = 'driver_documents';
+
+    protected $fillable = [
+        'id',
+        'driver_id',
+        'company_id',
+        'doc_type',
+        'status',
+        'file_url',
+        'file_name',
+        'expiry_date',
+        'notes',
+        'verified_at',
+    ];
+
+    protected $casts = [
+        'expiry_date' => 'date',
+        'verified_at' => 'datetime',
+    ];
 }

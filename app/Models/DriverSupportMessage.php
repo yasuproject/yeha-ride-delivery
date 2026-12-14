@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 namespace App\Models;
 
@@ -9,6 +9,14 @@ use Illuminate\Database\Eloquent\Model;
 class DriverSupportMessage extends Model
 {
     use ApiModel, HasFactory;
-    protected  = 'driver_support_messages';
-    protected  = ['id','ticket_id','sender_type','sender_name','message'];
+
+    protected $table = 'driver_support_messages';
+
+    protected $fillable = [
+        'id',
+        'ticket_id',
+        'sender_type',
+        'sender_name',
+        'message',
+    ];
 }
