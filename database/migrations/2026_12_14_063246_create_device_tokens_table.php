@@ -10,14 +10,14 @@ return new class extends Migration
     {
         Schema::create('device_tokens', function (Blueprint $table) {
             $table->id();
-            $table->string('owner_type'); // driver | admin
-            $table->string('owner_id');
-            $table->string('platform')->nullable(); // android | ios | web
-            $table->text('token');
+            $table->string('owner_type', 30); // driver | admin
+            $table->string('owner_id', 100);
+            $table->string('platform', 30)->nullable(); // android | ios | web
+            $table->string('token', 255);
             $table->timestamp('last_seen_at')->nullable();
             $table->timestamps();
             $table->index(['owner_type', 'owner_id']);
-            $table->unique(['owner_type', 'owner_id', 'token'], 'device_tokens_owner_token_unique');
+            $table->unique('token');
         });
     }
 
