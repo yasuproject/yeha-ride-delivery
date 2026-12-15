@@ -144,11 +144,12 @@ const mockRoles = [
   {
     key: "dispatcher",
     name: "Dispatcher",
-    description: "Telephone dispatch center is temporarily unavailable.",
+    description: "Telephone dispatch center with nearby-driver offers and live status tracking.",
     isSystem: true,
     defaultRoute: "/dispatcher",
     permissions: {
       ...emptyPerms(),
+      dispatch: ["view", "create", "edit", "assign"],
       drivers: ["view"],
       passengers: ["view", "create"],
       rides: ["view", "create", "edit", "assign"],
@@ -163,6 +164,7 @@ const mockRoles = [
     defaultRoute: "/dispatcher",
     permissions: {
       ...emptyPerms(),
+      dispatch: ["view", "create"],
       passengers: ["view", "create", "edit"],
       rides: ["view", "create"],
       drivers: ["view"]

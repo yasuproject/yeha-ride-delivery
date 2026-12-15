@@ -14,7 +14,6 @@ class RoleSeeder extends Seeder
                 continue;
             }
             $permissions = $role['permissions'] ?? [];
-            unset($permissions['dispatch'], $permissions['call_center']);
             DB::table('roles')->updateOrInsert(
                 ['key' => $role['key']],
                 [
