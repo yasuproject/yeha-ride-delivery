@@ -39,12 +39,12 @@ function applyTemplate(tpl) {
 
 async function handleSend() {
   if (!form.value.title.trim() || !form.value.message.trim()) return;
-  const stats = tenantStore.activeTenant.stats;
+  const stats = tenantStore.activeTenant?.stats || {};
   const recipientCount =
     form.value.audience === 'all_drivers'
-      ? stats.totalDrivers
+      ? (stats.totalDrivers || 0)
       : form.value.audience === 'all_passengers'
-      ? stats.totalPassengers
+      ? (stats.totalPassengers || 0)
       : 1;
   const created = await supportService.sendBroadcast(tenantStore.activeCompanyId, {
     ...form.value,
@@ -53,7 +53,17 @@ async function handleSend() {
   campaigns.value.unshift(created);
   form.value.title = '';
   form.value.message = '';
-  toastStore.push({ title: created.title, description: 'Broadcast queued', variant: 'success' });
+  toastStore.push({ title: created.title || 'Notification sent', description: 'Sent to drivers (FCM + in-app)', variant: 'success' });
+}
+
+async function handleTestSend() {
+  if (!form.value.title.trim() || !form.value.message.trim()) return;
+  const created = await supportService.testBroadcast(tenantStore.activeCompanyId, {
+    ...form.value,
+    recipientCount: 1,
+  });
+  campaigns.value.unshift(created);
+  toastStore.push({ title: created.title || 'Test notification sent', description: 'Test sent to one driver (FCM + in-app)', variant: 'success' });
 }
 
 onMounted(loadNotifications);
@@ -92,10 +102,17 @@ watch(() => tenantStore.activeCompanyId, loadNotifications);
           <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Message</label>
           <textarea v-model="form.message" required rows="4" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 p-3 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
         </div>
-        <button type="submit" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
-          <Send class="h-3.5 w-3.5" />
-          <span>{{ t('notifications.sendBroadcast') }}</span>
-        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" @click="handleTestSend" class="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-bold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200">
+            <Send class="h-3.5 w-3.5" />
+            <span>Test send (1 driver)</span>
+          </button>
+          <button type="submit" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
+            <Send class="h-3.5 w-3.5" />
+            <span>{{ t('notifications.sendBroadcast') }}</span>
+          </button>
+        </div>
+        <p class="text-[11px] text-neutral-500 dark:text-neutral-400">Test send delivers to one driver. "Send" delivers to all selected drivers (FCM push + in-app notification).</p>
       </form>
 
       <div class="mt-6 border-t border-neutral-200 pt-4 dark:border-neutral-800">

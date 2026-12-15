@@ -61,7 +61,7 @@ export const supportService = {
   async sendBroadcast(companyId, payload) {
     if (appEnv.apiMode === 'laravel') {
       const { data } = await httpClient.post('/notifications', payload);
-      return data;
+      return data?.data ?? data;
     }
     const created = {
       ...payload,
@@ -72,5 +72,12 @@ export const supportService = {
     };
     notificationsState.unshift(created);
     return structuredClone(created);
+  },
+  async testBroadcast(companyId, payload) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.post('/notifications/test', payload);
+      return data?.data ?? data;
+    }
+    return this.sendBroadcast(companyId, { ...payload, test: true });
   },
 };

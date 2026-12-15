@@ -3,10 +3,15 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SendPushNotificationJob;
+use App\Models\DeviceToken;
+use App\Models\Driver;
+use App\Models\DriverNotification;
 use App\Models\NotificationCampaign;
 use App\Models\NotificationTemplate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class NotificationController extends Controller
 {
@@ -26,26 +31,86 @@ class NotificationController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'title' => ['required', 'string'],
-            'message' => ['required', 'string'],
-            'audience' => ['required', 'string'],
-            'channel' => ['required', 'string'],
+            'title' => ['required', 'string', 'max:190'],
+            'message' => ['required', 'string', 'max:2000'],
+            'audience' => ['required', 'string', 'max:50'],
+            'channel' => ['required', 'string', 'max:50'],
             'recipientCount' => ['sometimes', 'integer'],
+            'test' => ['sometimes', 'boolean'],
         ]);
+
+        $test = (bool) ($data['test'] ?? false);
+        $audience = strtolower((string) $data['audience']);
+        $companyId = $this->tenantId($request) ?? $request->user()->company_id;
+
+        $driverQuery = Driver::query();
+        if ($companyId) $driverQuery->where('company_id', $companyId);
+        if ($test) $driverQuery->limit(1);
+
+        $drivers = $driverQuery->get(['id', 'company_id', 'name']);
+        $targetDrivers = $this->targetsDrivers($audience);
+
+        $sentTokens = 0;
+        $recipientCount = 0;
+        if ($targetDrivers) {
+            foreach ($drivers as $driver) {
+                $recipientCount++;
+                DriverNotification::create([
+                    'id' => (string) Str::uuid(),
+                    'company_id' => $driver->company_id ?: $companyId,
+                    'driver_id' => $driver->id,
+                    'title' => $data['title'],
+                    'body' => $data['message'],
+                    'type' => 'info',
+                    'category' => 'admin',
+                    'data' => ['type' => 'admin_broadcast', 'audience' => $audience, 'screen' => 'notifications'],
+                    'read' => false,
+                ]);
+
+                $hasToken = DeviceToken::where('owner_type', 'driver')->where('owner_id', $driver->id)->whereNotNull('token')->exists();
+                if ($hasToken) {
+                    $sentTokens++;
+                    SendPushNotificationJob::dispatch(
+                        'driver',
+                        (string) $driver->id,
+                        (string) $data['title'],
+                        (string) $data['message'],
+                        [
+                            'type' => 'admin_broadcast',
+                            'screen' => 'notifications',
+                            'audience' => $audience,
+                        ]
+                    )->afterCommit();
+                }
+            }
+        }
 
         $campaign = NotificationCampaign::create([
             'id' => 'not_'.now()->getTimestampMs(),
-            'company_id' => $this->tenantId($request) ?? $request->user()->company_id,
+            'company_id' => $companyId,
             'title' => $data['title'],
             'message' => $data['message'],
             'audience' => $data['audience'],
             'channel' => $data['channel'],
-            'recipient_count' => $data['recipientCount'] ?? 0,
-            'status' => 'sent',
+            'recipient_count' => $recipientCount > 0 ? $recipientCount : (int) ($data['recipientCount'] ?? 0),
+            'status' => $test ? 'test_sent' : 'sent',
             'sent_at' => now(),
         ]);
 
-        return response()->json($campaign->toApiArray(), 201);
+        return response()->json([
+            'data' => $campaign->toApiArray(),
+            'meta' => [
+                'targetedDrivers' => $recipientCount,
+                'queuedPushJobs' => $sentTokens,
+                'test' => $test,
+            ],
+        ], 201);
+    }
+
+    public function testSend(Request $request): JsonResponse
+    {
+        $request->merge(['test' => true]);
+        return $this->store($request);
     }
 
     public function templates(): JsonResponse
@@ -56,5 +121,10 @@ class NotificationController extends Controller
                 ->get()
                 ->map(fn (NotificationTemplate $template) => $template->toApiArray()),
         ]);
+    }
+
+    private function targetsDrivers(string $audience): bool
+    {
+        return in_array($audience, ['all', 'drivers', 'all_drivers', 'all drivers', 'driver'], true);
     }
 }

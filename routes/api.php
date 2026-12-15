@@ -156,6 +156,7 @@ Route::prefix('v1')->group(function () {
 
         Route::get('notifications', [NotificationController::class, 'index']);
         Route::post('notifications', [NotificationController::class, 'store']);
+        Route::post('notifications/test', [NotificationController::class, 'testSend']);
         Route::get('notification-templates', [NotificationController::class, 'templates']);
 
         Route::post('device-token', [DeviceTokenController::class, 'storeAdminToken']);
