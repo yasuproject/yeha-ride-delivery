@@ -48,28 +48,4 @@ export const settingsService = {
     });
   },
 
-  async getFcmSettings() {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.get('/settings/fcm'); return data; }
-    return { enabled: false, projectId: '', serverKey: '', hasServiceAccount: false, serviceAccountJson: '' };
-  },
-  async updateFcmSettings(payload) {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.put('/settings/fcm', payload); return data; }
-    return payload;
-  },
-  async getMapsSettings() {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.get('/settings/maps'); return data; }
-    return { apiKey: '', mapId: '', hasApiKey: false };
-  },
-  async updateMapsSettings(payload) {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.put('/settings/maps', payload); return data; }
-    return payload;
-  },
-  async getAblySettings() {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.get('/settings/ably'); return data; }
-    return { publicKey: '', serverKey: '', hasServerKey: false, channelPrefix: 'yeha' };
-  },
-  async updateAblySettings(payload) {
-    if (appEnv.apiMode === 'laravel') { const { data } = await httpClient.put('/settings/ably', payload); return data; }
-    return payload;
-  },
 };
