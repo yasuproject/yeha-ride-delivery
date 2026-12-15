@@ -533,7 +533,6 @@ onBeforeUnmount(() => {
 
     <!-- Driver Detail Drawer -->
     <SlideDrawer
-    <SlideDrawer
       :open="Boolean(selectedDriver)"
       :title="selectedDriver?.name || ''"
       :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} • ${selectedDriver.plateNumber || ''}` : ''"
