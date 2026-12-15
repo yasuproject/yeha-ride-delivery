@@ -262,10 +262,16 @@ class PublicDriverAuthController extends Controller
             ]);
         }
 
+        if ($purpose === 'first_login') {
+            $driver->forceFill(['first_login_verified_at' => now()])->save();
+            $driver = $driver->fresh();
+        }
+
         return response()->json([
             'ok' => true,
             'registered' => true,
-            'message' => 'Login successful.',
+            'verified' => true,
+            'message' => $purpose === 'first_login' ? 'Phone verified. Welcome to Yeha Ride.' : 'Login successful.',
             'token' => $this->issueToken($driver),
             'driver' => $driver->toApiArray(),
         ]);
@@ -286,7 +292,7 @@ class PublicDriverAuthController extends Controller
         ]);
     }
 
-    public function login(Request $request): JsonResponse
+    public function login(Request $request, SmsEthiopiaService $sms): JsonResponse
     {
         if ($request->has('phone')) {
             $request->merge(['phone' => EthiopianPhone::normalize((string) $request->input('phone', ''))]);
@@ -302,6 +308,31 @@ class PublicDriverAuthController extends Controller
         if (!$driver->password || !Hash::check($data['password'], $driver->password)) {
             return response()->json(['ok' => false, 'message' => 'Incorrect password.'], 422);
         }
+
+        // First approved login: require OTP verification before issuing a session.
+        if (($driver->verification_status ?? 'pending') === 'approved' && !$driver->first_login_verified_at) {
+            $otp = (string) random_int(100000, 999999);
+            $key = $this->otpKey($data['phone'], 'first_login');
+            Cache::put($key, ['hash' => Hash::make($otp), 'attempts' => 0], now()->addMinutes(5));
+            $result = $sms->send($data['phone'], "Yeha Ride code: {$otp}. Valid for 5 minutes.");
+            $sent = (bool) ($result['sent'] ?? false);
+            $payload = [
+                'ok' => true,
+                'requiresOtp' => true,
+                'purpose' => 'first_login',
+                'phone' => $data['phone'],
+                'message' => $sent
+                    ? 'For your security, enter the verification code sent to your phone.'
+                    : 'For your security, verify your phone to complete first login.',
+                'sent' => $sent,
+                'expiresInSeconds' => 300,
+            ];
+            if (!$sent && config('app.debug')) {
+                $payload['devCode'] = $otp;
+            }
+            return response()->json($payload);
+        }
+
         return response()->json([
             'ok' => true,
             'message' => 'Login successful.',
