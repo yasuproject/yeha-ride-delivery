@@ -15,16 +15,37 @@ export const useAuthStore = defineStore('auth', () => {
   const loading = ref(false);
   const sessionExpiredMessage = ref(false);
 
+  function sessionKeyForRole(role) {
+    return role ? `${SESSION_KEY}_${role}` : SESSION_KEY;
+  }
+
   // Restore ephemeral session state (never permanently storing business data in localStorage)
   if (typeof window !== 'undefined') {
-    const raw = window.sessionStorage.getItem(SESSION_KEY);
-    if (raw) {
+    // Prefer role-specific keys if present; fallback to legacy shared key
+    const legacy = window.sessionStorage.getItem(SESSION_KEY);
+    if (legacy) {
       try {
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(legacy);
         user.value = parsed.user;
         token.value = parsed.token;
       } catch {
         window.sessionStorage.removeItem(SESSION_KEY);
+      }
+    } else {
+      // Try to find any role-specific session (first match)
+      for (const key of Object.keys(window.sessionStorage)) {
+        if (key.startsWith(SESSION_KEY + '_')) {
+          try {
+            const parsed = JSON.parse(window.sessionStorage.getItem(key) || '{}');
+            if (parsed?.user && parsed?.token) {
+              user.value = parsed.user;
+              token.value = parsed.token;
+              break;
+            }
+          } catch {
+            // ignore
+          }
+        }
       }
     }
   }
@@ -56,9 +77,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   function persistSession() {
     if (typeof window === 'undefined') return;
+    const key = sessionKeyForRole(user.value?.role);
+    // Clear legacy key when using role-specific
+    if (user.value?.role) {
+      window.sessionStorage.removeItem(SESSION_KEY);
+    }
     if (user.value && token.value) {
-      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user: user.value, token: token.value }));
+      window.sessionStorage.setItem(key, JSON.stringify({ user: user.value, token: token.value }));
     } else {
+      window.sessionStorage.removeItem(key);
       window.sessionStorage.removeItem(SESSION_KEY);
     }
   }

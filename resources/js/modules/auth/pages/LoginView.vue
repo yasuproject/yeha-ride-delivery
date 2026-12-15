@@ -216,6 +216,9 @@ async function handleOtpSubmit() {
         <p class="text-center text-xs font-bold text-neutral-800 dark:text-neutral-200">
           {{ t('auth.quickDemoRoles') }}
         </p>
+        <p class="mt-2 text-center text-[11px] text-neutral-500 dark:text-neutral-400">
+          Example: Super Admin uses its own session token key (per role). Open a new tab and log in as Dispatcher for a separate session token/context (same for all roles).
+        </p>
         <div class="mt-3 grid grid-cols-2 gap-2">
           <button
             v-for="role in demoRoles"
