@@ -98,7 +98,9 @@ export const useAuthStore = defineStore('auth', () => {
 
     const tenantStore = useTenantStore();
     tenantStore.setActiveTenant(authUser.companyId);
-    realtimeService.connect(authUser.companyId);
+    void realtimeService.connect(authUser.companyId).catch((error) => {
+      console.warn('Realtime unavailable, continuing with polling', error);
+    });
   }
 
   async function login(payload) {
@@ -156,7 +158,9 @@ export const useAuthStore = defineStore('auth', () => {
   if (user.value) {
     const tenantStore = useTenantStore();
     tenantStore.setActiveTenant(user.value.companyId);
-    realtimeService.connect(user.value.companyId);
+    void realtimeService.connect(user.value.companyId).catch((error) => {
+      console.warn('Realtime unavailable, continuing with polling', error);
+    });
   }
 
   return {

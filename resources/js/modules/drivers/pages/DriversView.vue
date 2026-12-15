@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
 import { formatCurrency } from '@/utils/formatters';
+import { createClient } from '@ably/pubsub-device';
 
 const { t } = useI18n();
 const authStore = useAuthStore();
@@ -101,6 +102,40 @@ const filteredDrivers = computed(() => {
 const onlineCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'online').length);
 const onTripCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'on_trip').length);
 const offlineCount = computed(() => drivers.value.filter((d) => ['offline','busy'].includes(statusOf(d))).length);
+function getDriverLatLng(driver) {
+  const candidates = [
+    driver?.locationRecord,
+    driver?.location,
+  ];
+
+  for (const location of candidates) {
+    if (!location) continue;
+    const lat = Number(location.lat ?? location.latitude);
+    const lng = Number(location.lng ?? location.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return {
+        lat,
+        lng,
+        accuracy: location.accuracy ?? location.accuracyM ?? null,
+        lastSeenAt: location.lastSeenAt ?? location.last_seen_at ?? location.recordedAt ?? null,
+      };
+    }
+  }
+  return null;
+}
+
+function formatTime(value) {
+  if (!value) return '-';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString();
+}
+
+function isStaleLastSeen(value) {
+  if (!value) return true;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return true;
+  return Date.now() - date.getTime() > 180000;
+}
 
 const columns = computed(() => [
   { key: 'name', label: t('drivers.title'), sortable: true },
@@ -198,17 +233,8 @@ async function startRealtime() {
       realtimeState.value = 'polling';
       return;
     }
-    await new Promise((resolve, reject) => {
-      if (window.Ably) return resolve();
-      const s = document.createElement('script');
-      s.src = 'https://cdn.ably.com/lib/ably.min-1.js';
-      s.async = true;
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
     const { httpClient } = await import('@/services/api');
-    ablyClient = new window.Ably.Realtime({
+    ablyClient = createClient({
       authCallback: async (_, callback) => {
         try {
           const tokenRes = await httpClient.post('/admin/realtime/ably-token');

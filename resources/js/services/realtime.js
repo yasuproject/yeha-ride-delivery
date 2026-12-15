@@ -1,5 +1,5 @@
 import { httpClient } from '@/services/api';
-import * as Ably from 'ably';
+import { createClient } from '@ably/pubsub-device';
 
 export const realtimeService = (() => {
   const listeners = new Map();
@@ -11,8 +11,12 @@ export const realtimeService = (() => {
     await disconnect();
     activeTenantId = tenantId;
     const configResponse = await httpClient.get('/admin/realtime/config');
-    const tokenResponse = await httpClient.post('/admin/realtime/ably-token', {});
     const config = configResponse.data?.data || {};
+    if (!config.enabled) {
+      activeTenantId = null;
+      return false;
+    }
+    const tokenResponse = await httpClient.post('/admin/realtime/ably-token', {});
     const tokenData = tokenResponse.data?.data || {};
     const clientId = tokenData.clientId || config.clientId;
     const channels = tokenData.channels || config.channels || {};
@@ -20,7 +24,7 @@ export const realtimeService = (() => {
       throw new Error('Ably realtime configuration is incomplete.');
     }
 
-    client = new Ably.Realtime({
+    client = createClient({
       clientId,
       authCallback: async (_tokenParams, callback) => {
         try {
