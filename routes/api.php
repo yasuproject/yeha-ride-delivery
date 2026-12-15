@@ -57,6 +57,7 @@ Route::prefix('v1')->group(function () {
     // Driver-app bookings and realtime availability. Authentication is the
     // per-driver bearer token issued by public login, not staff sanctum.
     Route::middleware('driver.token')->prefix('driver')->group(function () {
+        Route::post('location', [\App\Http\Controllers\Api\V1\DriverLocationController::class, 'update'])->middleware('throttle:120,1');
         Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
         Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
         Route::get('passengers/lookup', [DriverPassengerController::class, 'lookup'])

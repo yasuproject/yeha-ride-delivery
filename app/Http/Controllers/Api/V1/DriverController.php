@@ -112,6 +112,30 @@ class DriverController extends Controller
         $payload['totalDistanceKm'] = round((float) ($row->total_distance_km ?? 0), 2);
         $payload['driverEarnings'] = round((float) ($row->driver_earnings ?? 0), 2);
         $payload['companyEarnings'] = round((float) ($row->company_earnings ?? 0), 2);
+
+        $latestLocation = \App\Models\DriverLocation::query()
+            ->where('driver_id', $driver->id)
+            ->first();
+        if ($latestLocation) {
+            $payload['location'] = [
+                'lat' => (float) $latestLocation->latitude,
+                'lng' => (float) $latestLocation->longitude,
+                'accuracyM' => $latestLocation->accuracy !== null ? (float) $latestLocation->accuracy : null,
+                'capturedAt' => optional($latestLocation->recorded_at)->toISOString(),
+            ];
+            $payload['lastLocationAt'] = optional($latestLocation->last_seen_at)->toISOString();
+            $payload['locationRecord'] = [
+                'latitude' => (float) $latestLocation->latitude,
+                'longitude' => (float) $latestLocation->longitude,
+                'accuracy' => $latestLocation->accuracy !== null ? (float) $latestLocation->accuracy : null,
+                'recordedAt' => optional($latestLocation->recorded_at)->toISOString(),
+                'lastSeenAt' => optional($latestLocation->last_seen_at)->toISOString(),
+            ];
+        } else {
+            // Keep existing legacy payload shape; frontend can still read it.
+            $payload['locationRecord'] = null;
+        }
+
         return $payload;
     }
     public function store(Request $request): JsonResponse

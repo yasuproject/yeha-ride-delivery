@@ -1,10 +1,11 @@
 ﻿<script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Plus, Star } from 'lucide-vue-next';
+import { Plus, Star, MapPin } from 'lucide-vue-next';
 import DataTable from '@/components/tables/DataTable.vue';
 import SlideDrawer from '@/components/common/SlideDrawer.vue';
 import StatusLabel from '@/components/common/StatusLabel.vue';
+import LeafletMap from '@/components/maps/LeafletMap.vue';
 import { MEKELLE_LANDMARKS } from '@/services/mockDatabase';
 import { driverService } from '@/modules/drivers/services/driverService';
 import { useAuthStore } from '@/stores/auth';
@@ -25,7 +26,7 @@ const createOpen = ref(false);
 const editing = ref(false);
 const editForm = ref({});
 const imagePreview = ref('');
-
+const mapDriver = ref(null);
 const serviceTypeOptions = [
   { value: 'ride', label: 'Ride' },
   { value: 'delivery', label: 'Delivery' },
@@ -106,6 +107,9 @@ const columns = computed(() => [
   { key: 'vehicle', label: t('drivers.vehicle'), sortable: true },
   { key: 'availability', label: t('app.filter'), sortable: true },
   { key: 'verificationStatus', label: t('drivers.verification'), sortable: true },
+  { key: 'location', label: 'Location', sortable: false },
+  { key: 'lastUpdate', label: 'Last update', sortable: false },
+  { key: 'viewMap', label: 'Map', sortable: false },
   { key: 'totalTrips', label: 'Trips', align: 'right', sortable: true },
   { key: 'totalDistanceKm', label: 'Total Distance (km)', align: 'right', sortable: true },
   { key: 'driverEarnings', label: 'Driver Earnings', align: 'right', sortable: true },
@@ -160,6 +164,14 @@ function upsertDriver(payload) {
   const id = payload.driverId || payload.id;
   if (!id) return;
   const idx = drivers.value.findIndex((d) => d.id === id);
+  const incomingLocation = payload.location || null;
+  const incomingLocationRecord = payload.locationRecord || (payload.latitude && payload.longitude ? {
+    latitude: payload.latitude,
+    longitude: payload.longitude,
+    accuracy: payload.accuracy ?? null,
+    recordedAt: payload.recorded_at ?? null,
+    lastSeenAt: payload.last_seen_at ?? payload.lastSeenAt ?? null,
+  } : null);
   const normalized = {
     ...(idx >= 0 ? drivers.value[idx] : {}),
     id,
@@ -167,8 +179,10 @@ function upsertDriver(payload) {
     phone: payload.phone || (idx >= 0 ? drivers.value[idx].phone : ''),
     availability: payload.availability || (payload.isOnline ? 'online' : 'offline'),
     onTrip: !!payload.onTrip || payload.availability === 'on_trip',
-    location: payload.location || (idx >= 0 ? drivers.value[idx].location : null),
-    lastSeenAt: payload.lastSeenAt || (idx >= 0 ? drivers.value[idx].lastSeenAt : null),
+    location: incomingLocation || (idx >= 0 ? drivers.value[idx].location : null),
+    locationRecord: incomingLocationRecord || (idx >= 0 ? drivers.value[idx].locationRecord : null),
+    lastSeenAt: payload.lastSeenAt || payload.last_seen_at || (idx >= 0 ? drivers.value[idx].lastSeenAt : null),
+    lastLocationAt: payload.lastLocationAt || payload.last_seen_at || (idx >= 0 ? drivers.value[idx].lastLocationAt : null),
   };
   if (normalized.onTrip) normalized.availability = 'on_trip';
   if (idx >= 0) drivers.value[idx] = { ...drivers.value[idx], ...normalized };
@@ -458,6 +472,37 @@ onBeforeUnmount(() => {
         <StatusLabel :status="row.verificationStatus" />
       </template>
 
+      <template #cell-location="{ row }">
+        <div class="text-xs text-neutral-800 dark:text-neutral-200">
+          <template v-if="getDriverLatLng(row)">
+            <div class="font-mono">{{ getDriverLatLng(row).lat.toFixed(5) }}, {{ getDriverLatLng(row).lng.toFixed(5) }}</div>
+            <div class="text-[11px] text-neutral-500">Acc: {{ getDriverLatLng(row).accuracy != null ? Number(getDriverLatLng(row).accuracy).toFixed(0) + 'm' : '-' }}</div>
+          </template>
+          <template v-else>
+            <span class="text-neutral-500">No location</span>
+          </template>
+        </div>
+      </template>
+
+      <template #cell-lastUpdate="{ row }">
+        <div class="text-xs">
+          <div class="text-neutral-800 dark:text-neutral-200">{{ formatTime((getDriverLatLng(row) || {}).lastSeenAt || row.lastLocationAt) }}</div>
+          <div v-if="isStaleLastSeen((getDriverLatLng(row) || {}).lastSeenAt || row.lastLocationAt)" class="text-[11px] font-semibold text-amber-600">Stale</div>
+        </div>
+      </template>
+
+      <template #cell-viewMap="{ row }">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          :disabled="!getDriverLatLng(row)"
+          @click.stop="mapDriver = row"
+        >
+          <MapPin class="h-3.5 w-3.5" />
+          View
+        </button>
+      </template>
+
       <template #cell-rating="{ row }">
         <span class="inline-flex items-center gap-1 font-semibold text-neutral-950 dark:text-white">
           <Star class="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
@@ -693,6 +738,33 @@ onBeforeUnmount(() => {
       <div class="relative max-h-[90vh] max-w-5xl w-full">
         <button type="button" class="absolute right-2 top-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-bold text-neutral-900" @click="imagePreview = ''">Close</button>
         <img :src="imagePreview" alt="Preview" class="max-h-[90vh] w-full rounded-xl object-contain bg-white" />
+      </div>
+    </div>
+
+    <div v-if="mapDriver" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4" @click.self="mapDriver = null">
+      <div class="relative w-full max-w-4xl rounded-xl bg-white dark:bg-neutral-900 overflow-hidden border border-neutral-200 dark:border-neutral-800">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
+          <div>
+            <div class="font-bold text-neutral-950 dark:text-white">{{ mapDriver.name }}</div>
+            <div class="text-xs text-neutral-600 dark:text-neutral-300">
+              {{ getDriverLatLng(mapDriver) ? `${getDriverLatLng(mapDriver).lat.toFixed(5)}, ${getDriverLatLng(mapDriver).lng.toFixed(5)}` : 'No location' }}
+              <span v-if="getDriverLatLng(mapDriver)?.accuracy != null"> • Acc {{ Number(getDriverLatLng(mapDriver).accuracy).toFixed(0) }}m</span>
+              <span> • {{ statusOf(mapDriver) === 'on_trip' ? 'On Trip' : statusOf(mapDriver) }}</span>
+            </div>
+            <div class="text-[11px] text-neutral-500">Last update: {{ formatTime((getDriverLatLng(mapDriver) || {}).lastSeenAt || mapDriver.lastLocationAt) }}</div>
+          </div>
+          <button type="button" class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-semibold dark:border-neutral-700" @click="mapDriver = null">Close</button>
+        </div>
+        <div class="h-[60vh] min-h-[320px]">
+          <LeafletMap
+            v-if="getDriverLatLng(mapDriver)"
+            :pickup="{ lat: getDriverLatLng(mapDriver).lat, lng: getDriverLatLng(mapDriver).lng }"
+            :destination="null"
+            :center="[getDriverLatLng(mapDriver).lat, getDriverLatLng(mapDriver).lng]"
+            :zoom="15"
+          />
+          <div v-else class="h-full flex items-center justify-center text-sm text-neutral-500">No location available</div>
+        </div>
       </div>
     </div>
   </div>
