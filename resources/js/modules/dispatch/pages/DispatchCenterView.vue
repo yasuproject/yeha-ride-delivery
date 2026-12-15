@@ -395,12 +395,14 @@ onMounted(() => {
               <div>
                 <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">First Name</label>
                 <input v-model="firstName" type="text" placeholder="First name"
-                       class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-neutral-900 dark:text-white" />
+                       :disabled="passengerFound !== null"
+                       class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-neutral-900 dark:text-white disabled:opacity-60 disabled:cursor-not-allowed" />
               </div>
               <div>
                 <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Last Name</label>
                 <input v-model="lastName" type="text" placeholder="Last name"
-                       class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-neutral-900 dark:text-white" />
+                       :disabled="passengerFound !== null"
+                       class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-neutral-900 dark:text-white disabled:opacity-60 disabled:cursor-not-allowed" />
               </div>
             </div>
             <p class="text-[11px] text-neutral-400 leading-relaxed">Type the phone number — if the passenger exists in the database, first & last name auto-fill. New numbers will be registered automatically on booking.</p>
@@ -474,23 +476,15 @@ onMounted(() => {
             <p class="text-[11px] text-neutral-400">Or click on the map to drop a pin (choose "Pin: Pickup" / "Pin: Drop-off" above).</p>
 
             <!-- Category & Payment -->
-            <div class="grid grid-cols-2 gap-3 pt-1">
-              <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Vehicle Category</label>
-                <select v-model="selectedCategory" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
-                  <option value="ride_standard">Standard (Bajaj/Car)</option>
-                  <option value="ride_comfort">Comfort</option>
-                  <option value="ride_premium">Premium</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Payment</label>
-                <select v-model="paymentMethod" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
-                  <option value="cash">Cash</option>
-                  <option value="wallet">Wallet</option>
-                  <option value="card">Card</option>
-                </select>
-              </div>
+            <div class="hidden">
+              <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Vehicle Category</label>
+              <select v-model="selectedCategory" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
+                <option value="ride_standard">Standard (Bajaj/Car)</option>
+              </select>
+              <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Payment</label>
+              <select v-model="paymentMethod" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
+                <option value="cash">Cash</option>
+              </select>
             </div>
 
             <div>
@@ -508,7 +502,7 @@ onMounted(() => {
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2">
                 <Calculator class="h-4 w-4 text-emerald-300" />
-                <span class="text-xs font-bold uppercase tracking-wider text-emerald-200">Estimated Fare (OSRM + DB Config)</span>
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-200">Estimated Fare</span>
               </div>
               <span v-if="quoteResult.route.approximate" class="text-[10px] bg-amber-400 text-amber-950 font-bold px-2 py-0.5 rounded-full">APPROXIMATE</span>
               <span v-else class="text-[10px] bg-emerald-400/20 text-emerald-200 border border-emerald-400/30 font-bold px-2 py-0.5 rounded-full">LIVE ROUTE</span>
@@ -535,8 +529,8 @@ onMounted(() => {
 
             <div class="mt-3 text-[11px] text-emerald-200/80 space-y-0.5 border-t border-white/10 pt-3">
               <div class="flex justify-between"><span>Base fare</span><span>{{ quoteResult.fare.baseFare }} ETB</span></div>
-              <div class="flex justify-between"><span>Distance ({{ quoteResult.route.distanceKm }} km × {{ quoteResult.fare.perKm }})</span><span>{{ quoteResult.fare.distanceFare }} ETB</span></div>
-              <div class="flex justify-between"><span>Time ({{ quoteResult.route.durationMin }} min × {{ quoteResult.fare.perMinute }})</span><span>{{ quoteResult.fare.timeFare }} ETB</span></div>
+              <div class="flex justify-between"><span>Distance</span><span>{{ quoteResult.fare.distanceFare }} ETB</span></div>
+              <div class="flex justify-between"><span>Time</span><span>{{ quoteResult.fare.timeFare }} ETB</span></div>
             </div>
           </div>
         </div>
