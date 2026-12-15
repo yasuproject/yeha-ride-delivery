@@ -7,14 +7,37 @@ use Illuminate\Support\Str;
 
 class AblyService
 {
+    private function settings(): array
+    {
+        try {
+            $s = \App\Models\SystemSetting::getValue('ably', []);
+            return is_array($s) ? $s : [];
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    private function configuredKey(): string
+    {
+        $s = $this->settings();
+        $key = trim((string) ($s['serverKey'] ?? ''));
+        if ($key !== '') return $key;
+        return trim((string) config('services.ably.key'));
+    }
+
     public function enabled(): bool
     {
-        return trim((string) config('services.ably.key')) !== '';
+        return $this->configuredKey() !== '';
+    }
+
+    public function isConfigured(): bool
+    {
+        return $this->enabled();
     }
 
     public function tokenRequest(string $clientId, ?array $capability = null): array
     {
-        $key = (string) config('services.ably.key');
+        $key = $this->configuredKey();
         if (!str_contains($key, ':')) {
             throw new \RuntimeException('Ably key is not configured.');
         }

@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\V1\DeviceTokenController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
+    Route::get('public/settings', [SettingController::class, 'getPublicSettings']);
     Route::prefix('auth')->group(function () {
         Route::post('login', [AuthController::class, 'login']);
         Route::post('demo-role', [AuthController::class, 'demoRole']);
@@ -189,6 +190,10 @@ Route::prefix('v1')->group(function () {
         Route::get('audit-logs', [SettingController::class, 'auditLogs']);
         Route::get('settings/fcm', [SettingController::class, 'getFcmSettings']);
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
+        Route::get('settings/maps', [SettingController::class, 'getMapsSettings']);
+        Route::put('settings/maps', [SettingController::class, 'updateMapsSettings']);
+        Route::get('settings/ably', [SettingController::class, 'getAblySettings']);
+        Route::put('settings/ably', [SettingController::class, 'updateAblySettings']);
 
         // Admin realtime (Ably)
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);

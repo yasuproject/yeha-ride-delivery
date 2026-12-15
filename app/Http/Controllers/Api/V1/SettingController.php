@@ -110,4 +110,87 @@ class SettingController extends Controller
 
         return $this->getFcmSettings($request);
     }
+
+    public function getMapsSettings(Request $request): JsonResponse
+    {
+        $s = SystemSetting::getValue('maps', []);
+        if (!is_array($s)) $s = [];
+        return response()->json([
+            'apiKey' => (string) ($s['apiKey'] ?? ''),
+            'mapId' => (string) ($s['mapId'] ?? ''),
+            'hasApiKey' => !empty($s['apiKey']),
+            'updatedAt' => $s['updatedAt'] ?? null,
+        ]);
+    }
+
+    public function updateMapsSettings(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'apiKey' => ['nullable', 'string', 'max:500'],
+            'mapId' => ['nullable', 'string', 'max:190'],
+        ]);
+        $current = SystemSetting::getValue('maps', []);
+        if (!is_array($current)) $current = [];
+        $next = $current;
+        if (array_key_exists('apiKey', $data)) $next['apiKey'] = trim((string) $data['apiKey']);
+        if (array_key_exists('mapId', $data)) $next['mapId'] = trim((string) $data['mapId']);
+        $next['updatedAt'] = now()->toISOString();
+        SystemSetting::setValue('maps', $next);
+        return $this->getMapsSettings($request);
+    }
+
+    public function getAblySettings(Request $request): JsonResponse
+    {
+        $s = SystemSetting::getValue('ably', []);
+        if (!is_array($s)) $s = [];
+        return response()->json([
+            'publicKey' => (string) ($s['publicKey'] ?? ''),
+            'serverKey' => !empty($s['serverKey']) ? '********' : '',
+            'hasServerKey' => !empty($s['serverKey']),
+            'channelPrefix' => (string) ($s['channelPrefix'] ?? 'yeha'),
+            'updatedAt' => $s['updatedAt'] ?? null,
+        ]);
+    }
+
+    public function updateAblySettings(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'publicKey' => ['nullable', 'string', 'max:500'],
+            'serverKey' => ['nullable', 'string', 'max:500'],
+            'channelPrefix' => ['nullable', 'string', 'max:100'],
+        ]);
+        $current = SystemSetting::getValue('ably', []);
+        if (!is_array($current)) $current = [];
+        $next = $current;
+        if (array_key_exists('publicKey', $data)) $next['publicKey'] = trim((string) $data['publicKey']);
+        if (array_key_exists('channelPrefix', $data)) $next['channelPrefix'] = trim((string) $data['channelPrefix']) ?: 'yeha';
+        if (array_key_exists('serverKey', $data)) {
+            $v = trim((string) $data['serverKey']);
+            if ($v !== '' && $v !== '********') $next['serverKey'] = $v;
+            if ($v === '') unset($next['serverKey']);
+        }
+        $next['updatedAt'] = now()->toISOString();
+        SystemSetting::setValue('ably', $next);
+        return $this->getAblySettings($request);
+    }
+
+    public function getPublicSettings(): JsonResponse
+    {
+        $maps = SystemSetting::getValue('maps', []);
+        $ably = SystemSetting::getValue('ably', []);
+        $fcm = SystemSetting::getValue('fcm', []);
+        return response()->json([
+            'maps' => [
+                'apiKey' => is_array($maps) ? (string) ($maps['apiKey'] ?? '') : '',
+                'mapId' => is_array($maps) ? (string) ($maps['mapId'] ?? '') : '',
+            ],
+            'ably' => [
+                'publicKey' => is_array($ably) ? (string) ($ably['publicKey'] ?? '') : '',
+                'channelPrefix' => is_array($ably) ? (string) ($ably['channelPrefix'] ?? 'yeha') : 'yeha',
+            ],
+            'firebase' => [
+                'projectId' => is_array($fcm) ? (string) ($fcm['projectId'] ?? '') : '',
+            ],
+        ]);
+    }
 }

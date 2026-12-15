@@ -29,6 +29,11 @@ const smsForm = ref({
 });
 const smsConfiguredOnServer = Boolean(window.config?.smsConfigured);
 
+const fcmForm = ref({ enabled: false, projectId: '', serverKey: '', serviceAccountJson: '', hasServiceAccount: false });
+const mapsForm = ref({ apiKey: '', mapId: '', hasApiKey: false });
+const ablyForm = ref({ publicKey: '', serverKey: '', hasServerKey: false, channelPrefix: 'yeha' });
+const integrationLoading = ref(false);
+
 const roles = ref([]);
 const selectedRoleKey = ref('dispatcher');
 const auditLogs = ref([]);
@@ -127,6 +132,49 @@ async function loadSecurityData() {
   auditLogs.value = logs;
 }
 
+async function loadIntegrationSettings() {
+  integrationLoading.value = true;
+  try {
+    const [fcm, maps, ably] = await Promise.all([
+      settingsService.getFcmSettings().catch(() => null),
+      settingsService.getMapsSettings().catch(() => null),
+      settingsService.getAblySettings().catch(() => null),
+    ]);
+    if (fcm) fcmForm.value = { enabled: !!fcm.enabled, projectId: fcm.projectId || '', serverKey: '', serviceAccountJson: '', hasServiceAccount: !!fcm.hasServiceAccount };
+    if (maps) mapsForm.value = { apiKey: maps.apiKey || '', mapId: maps.mapId || '', hasApiKey: !!maps.hasApiKey };
+    if (ably) ablyForm.value = { publicKey: ably.publicKey || '', serverKey: '', hasServerKey: !!ably.hasServerKey, channelPrefix: ably.channelPrefix || 'yeha' };
+  } finally {
+    integrationLoading.value = false;
+  }
+}
+
+async function saveFcm() {
+  const payload = { enabled: fcmForm.value.enabled, projectId: fcmForm.value.projectId };
+  if (fcmForm.value.serviceAccountJson && fcmForm.value.serviceAccountJson !== '[saved]') payload.serviceAccountJson = fcmForm.value.serviceAccountJson;
+  if (fcmForm.value.serverKey && fcmForm.value.serverKey !== '********') payload.serverKey = fcmForm.value.serverKey;
+  const saved = await settingsService.updateFcmSettings(payload);
+  fcmForm.value.serviceAccountJson = '';
+  fcmForm.value.serverKey = '';
+  fcmForm.value.hasServiceAccount = !!saved.hasServiceAccount;
+  fcmForm.value.projectId = saved.projectId || fcmForm.value.projectId;
+  toastStore.push({ title: 'Firebase / FCM', description: 'Saved. Push notifications use this configuration.', variant: 'success' });
+}
+
+async function saveMaps() {
+  const saved = await settingsService.updateMapsSettings({ apiKey: mapsForm.value.apiKey, mapId: mapsForm.value.mapId });
+  mapsForm.value.hasApiKey = !!saved.hasApiKey;
+  toastStore.push({ title: 'Google Maps', description: 'Saved.', variant: 'success' });
+}
+
+async function saveAbly() {
+  const payload = { publicKey: ablyForm.value.publicKey, channelPrefix: ablyForm.value.channelPrefix || 'yeha' };
+  if (ablyForm.value.serverKey && ablyForm.value.serverKey !== '********') payload.serverKey = ablyForm.value.serverKey;
+  const saved = await settingsService.updateAblySettings(payload);
+  ablyForm.value.serverKey = '';
+  ablyForm.value.hasServerKey = !!saved.hasServerKey;
+  toastStore.push({ title: 'Ably Realtime', description: 'Saved.', variant: 'success' });
+}
+
 async function saveBranding() {
   await tenantStore.updateBranding(brandForm.value);
   settingsService.recordAudit({
@@ -195,11 +243,13 @@ onMounted(async () => {
   }
   syncForms();
   void loadSecurityData();
+  void loadIntegrationSettings();
 });
 
 watch(() => tenantStore.activeCompanyId, () => {
   syncForms();
   void loadSecurityData();
+  void loadIntegrationSettings();
 });
 
 watch(
@@ -340,10 +390,86 @@ watch(
           </label>
         </div>
 
-        <div class="border-t border-neutral-200 pt-4 text-xs space-y-1.5 dark:border-neutral-800">
-          <div><span class="font-bold text-neutral-950 dark:text-white">Laravel API Endpoint:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.apiBaseUrl }}</span></div>
-          <div><span class="font-bold text-neutral-950 dark:text-white">API Mode:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.apiMode }}</span></div>
-          <div><span class="font-bold text-neutral-950 dark:text-white">Google Maps Key:</span> <span class="font-mono font-medium text-neutral-700 dark:text-neutral-200">{{ appEnv.googleMapsApiKey ? 'Configured via VITE_GOOGLE_MAPS_API_KEY' : 'Tactical Fallback Active' }}</span></div>
+        <div class="border-t border-neutral-200 pt-4 space-y-4 dark:border-neutral-800">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Firebase Push Notifications (FCM)</h3>
+              <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Used for wallet approval and admin broadcast push notifications. Paste service account JSON from Firebase (kept on server settings).</p>
+            </div>
+            <span class="rounded-full px-2.5 py-1 text-[10px] font-bold" :class="fcmForm.hasServiceAccount ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+              {{ fcmForm.hasServiceAccount ? 'Service Account Saved' : 'Service Account Missing' }}
+            </span>
+          </div>
+          <label class="flex items-center gap-2.5 text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            <input v-model="fcmForm.enabled" type="checkbox" class="rounded text-amber-600" />
+            <span>Enable Firebase push notifications</span>
+          </label>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Firebase Project ID</label>
+              <input v-model="fcmForm.projectId" type="text" placeholder="yeha-app-80af8" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Legacy Server Key (optional)</label>
+              <input v-model="fcmForm.serverKey" type="password" placeholder="Leave empty (FCM v1 recommended)" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Service Account JSON (FCM v1)</label>
+              <textarea v-model="fcmForm.serviceAccountJson" rows="5" :placeholder="fcmForm.hasServiceAccount ? 'Saved. Paste a new JSON only to replace it.' : 'Paste Firebase service account JSON here'" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 font-mono dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"></textarea>
+              <p class="mt-1 text-[11px] text-neutral-600 dark:text-neutral-300">Recommended. Stored in server settings (not exposed to browser after save). Rotate the key if it was ever shared.</p>
+            </div>
+          </div>
+          <button type="button" @click="saveFcm" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">Save Firebase / FCM</button>
+        </div>
+
+        <div class="border-t border-neutral-200 pt-4 space-y-4 dark:border-neutral-800">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Google Maps</h3>
+              <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Map display key used by dashboard/app integrations. Restrict this key in Google Cloud Console.</p>
+            </div>
+            <span class="rounded-full px-2.5 py-1 text-[10px] font-bold" :class="(mapsForm.apiKey || mapsForm.hasApiKey) ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+              {{ (mapsForm.apiKey || mapsForm.hasApiKey) ? 'Configured' : 'Missing' }}
+            </span>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Google Maps API Key</label>
+              <input v-model="mapsForm.apiKey" type="text" placeholder="AIza..." class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Map ID (optional)</label>
+              <input v-model="mapsForm.mapId" type="text" placeholder="DEMO_MAP_ID" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+          </div>
+          <button type="button" @click="saveMaps" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">Save Google Maps</button>
+        </div>
+
+        <div class="border-t border-neutral-200 pt-4 space-y-4 dark:border-neutral-800">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Ably Realtime</h3>
+              <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Configure Ably keys for realtime dispatch/location. Server key is stored server-side; public key can be used by clients.</p>
+            </div>
+            <span class="rounded-full px-2.5 py-1 text-[10px] font-bold" :class="ablyForm.hasServerKey ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+              {{ ablyForm.hasServerKey ? 'Server Key Saved' : 'Server Key Missing' }}
+            </span>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Ably Public Key</label>
+              <input v-model="ablyForm.publicKey" type="text" placeholder="name:key (public)" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Ably Server Key (private)</label>
+              <input v-model="ablyForm.serverKey" type="password" :placeholder="ablyForm.hasServerKey ? 'Saved. Enter new key to replace.' : 'name:secret'" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Channel Prefix</label>
+              <input v-model="ablyForm.channelPrefix" type="text" placeholder="yeha" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white font-mono" />
+            </div>
+          </div>
+          <button type="button" @click="saveAbly" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">Save Ably</button>
         </div>
 
         <div class="border-t border-neutral-200 pt-4 space-y-4 dark:border-neutral-800">
