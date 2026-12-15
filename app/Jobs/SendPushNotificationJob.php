@@ -37,29 +37,45 @@ class SendPushNotificationJob implements ShouldQueue
         foreach ($tokens as $tokenRow) {
             $token = (string) ($tokenRow->token ?? '');
             if ($token === '') continue;
-            $log = PushNotificationLog::create([
-                'id' => (string) Str::uuid(),
-                'owner_type' => $this->ownerType,
-                'owner_id' => $this->ownerId,
-                'device_token_id' => (string) ($tokenRow->id ?? ''),
-                'token_hash' => hash('sha256', $token),
-                'type' => (string) ($this->data['type'] ?? ''),
-                'title' => $this->title,
-                'body' => $this->body,
-                'data' => $this->data,
-                'status' => 'pending',
-                'provider' => 'fcm_v1',
-            ]);
+            $log = null;
+            try {
+                $log = PushNotificationLog::create([
+                    'id' => (string) Str::uuid(),
+                    'owner_type' => $this->ownerType,
+                    'owner_id' => $this->ownerId,
+                    'device_token_id' => (string) ($tokenRow->id ?? ''),
+                    'token_hash' => hash('sha256', $token),
+                    'type' => (string) ($this->data['type'] ?? ''),
+                    'title' => $this->title,
+                    'body' => $this->body,
+                    'data' => $this->data,
+                    'status' => 'pending',
+                    'provider' => 'fcm_v1',
+                ]);
+            } catch (\Throwable $e) {
+                // Logging table may be missing on an unmigrated server; still attempt delivery.
+                \Illuminate\Support\Facades\Log::warning('PushNotificationLog create failed', ['error' => $e->getMessage()]);
+            }
+
             try {
                 $result = $fcm->sendToToken($token, $this->title, $this->body, $this->data);
-                $log->status = $result['ok'] ? 'sent' : (($result['skipped'] ?? false) ? 'skipped' : 'failed');
-                $log->error = $result['error'] ?? null;
-                $log->sent_at = $result['ok'] ? now() : null;
-                $log->save();
+                if ($log) {
+                    $log->status = $result['ok'] ? 'sent' : (($result['skipped'] ?? false) ? 'skipped' : 'failed');
+                    $log->error = $result['error'] ?? null;
+                    $log->sent_at = $result['ok'] ? now() : null;
+                    $log->save();
+                }
             } catch (\Throwable $e) {
-                $log->status = 'failed';
-                $log->error = $e->getMessage();
-                $log->save();
+                if ($log) {
+                    $log->status = 'failed';
+                    $log->error = $e->getMessage();
+                    $log->save();
+                }
+                \Illuminate\Support\Facades\Log::warning('FCM job send failed', [
+                    'owner_type' => $this->ownerType,
+                    'owner_id' => $this->ownerId,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
     }

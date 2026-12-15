@@ -87,8 +87,9 @@ class NotificationController extends Controller
             }
         }
 
-        $campaign = NotificationCampaign::create([
-            'id' => 'not_'.now()->getTimestampMs(),
+        $campaignId = 'not_'.now()->getTimestampMs();
+        $campaignPayload = [
+            'id' => $campaignId,
             'company_id' => $companyId,
             'title' => $data['title'],
             'message' => $data['message'],
@@ -97,22 +98,41 @@ class NotificationController extends Controller
             'recipient_count' => $recipientCount > 0 ? $recipientCount : (int) ($data['recipientCount'] ?? 0),
             'status' => $test ? 'test_sent' : 'sent',
             'sent_at' => now(),
-        ]);
+        ];
+
+        try {
+            $campaign = NotificationCampaign::create($campaignPayload);
+            $payload = $campaign->toApiArray();
+        } catch (\Throwable $e) {
+            // Keep broadcast/test-send working even if campaign table is missing on server.
+            \Illuminate\Support\Facades\Log::warning('NotificationCampaign create failed', ['error' => $e->getMessage()]);
+            $payload = [
+                'id' => $campaignId,
+                'companyId' => $companyId,
+                'title' => $data['title'],
+                'message' => $data['message'],
+                'audience' => $data['audience'],
+                'channel' => $data['channel'],
+                'recipientCount' => $recipientCount > 0 ? $recipientCount : (int) ($data['recipientCount'] ?? 0),
+                'status' => $test ? 'test_sent' : 'sent',
+                'sentAt' => now()->toISOString(),
+            ];
+        }
 
         $fcmConfigured = false;
         try { $fcmConfigured = app(\App\Services\FcmService::class)->isConfigured(); } catch (\Throwable $e) {}
 
-        $payload = $campaign->toApiArray();
-        $payload['meta'] = [
+        $meta = [
             'targetedDrivers' => $recipientCount,
             'queuedPushJobs' => $sentTokens,
             'fcmConfigured' => $fcmConfigured,
             'test' => $test,
         ];
+        $payload['meta'] = $meta;
 
         return response()->json([
             'data' => $payload,
-            'meta' => $payload['meta'],
+            'meta' => $meta,
         ], 201);
     }
 
