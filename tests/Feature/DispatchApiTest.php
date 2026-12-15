@@ -322,6 +322,19 @@ class DispatchApiTest extends TestCase
         $this->assertSame('online', $driver->fresh()->availability);
     }
 
+    public function test_dispatcher_can_load_the_live_rides_board(): void
+    {
+        $this->postJson('/api/v1/dispatch/bookings', $this->bookingPayload([
+            'clientRequestId' => 'board-request',
+        ]))->assertCreated();
+
+        $this->getJson('/api/v1/rides')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.clientRequestId', 'board-request')
+            ->assertJsonPath('data.0.pendingOffers', 0);
+    }
+
     public function test_dispatch_permission_is_enforced(): void
     {
         Role::where('key', 'dispatcher')->update(['permissions' => ['dispatch' => ['view']]]);

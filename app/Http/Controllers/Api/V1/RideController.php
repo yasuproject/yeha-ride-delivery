@@ -26,15 +26,6 @@ class RideController extends Controller
             $query->where('company_id', $tenantId);
         }
 
-        if ($ride->driver_id) {
-            $ably = app(\App\Services\AblyService::class);
-            $ably->publish($ably->prefix() . ':dispatch', 'trip.assigned', [
-                'rideId' => $ride->id,
-                'driverId' => $ride->driver_id,
-                'status' => 'driver_assigned',
-            ]);
-        }
-
         $rides = $query->get();
         $pendingOffers = \App\Models\DispatchOffer::whereIn('ride_id', $rides->pluck('id'))
             ->where('status', 'pending')
