@@ -70,7 +70,7 @@ class NotificationController extends Controller
                 $hasToken = DeviceToken::where('owner_type', 'driver')->where('owner_id', $driver->id)->whereNotNull('token')->exists();
                 if ($hasToken) {
                     $sentTokens++;
-                    SendPushNotificationJob::dispatch(
+                    $job = new SendPushNotificationJob(
                         'driver',
                         (string) $driver->id,
                         (string) $data['title'],
@@ -80,7 +80,9 @@ class NotificationController extends Controller
                             'screen' => 'notifications',
                             'audience' => $audience,
                         ]
-                    )->afterCommit();
+                    );
+                    // Send synchronously for reliability on cPanel/shared hosting (no queue worker needed).
+                    dispatch_sync($job);
                 }
             }
         }
@@ -97,11 +99,15 @@ class NotificationController extends Controller
             'sent_at' => now(),
         ]);
 
+        $fcmConfigured = false;
+        try { $fcmConfigured = app(\App\Services\FcmService::class)->isConfigured(); } catch (\Throwable $e) {}
+
         return response()->json([
             'data' => $campaign->toApiArray(),
             'meta' => [
                 'targetedDrivers' => $recipientCount,
                 'queuedPushJobs' => $sentTokens,
+                'fcmConfigured' => $fcmConfigured,
                 'test' => $test,
             ],
         ], 201);

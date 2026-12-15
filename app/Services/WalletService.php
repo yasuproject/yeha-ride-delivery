@@ -210,23 +210,31 @@ class WalletService
 
         if (!($result['already'] ?? false)) {
             // Dispatch after successful commit. Delivery failures must not roll back approval.
-            \App\Jobs\SendPushNotificationJob::dispatch(
-                'driver',
-                (string) $result['driver']->id,
-                (string) $result['title'],
-                (string) $result['body'],
-                [
-                    'type' => 'wallet_deposit_approved',
-                    'deposit_id' => (string) $result['request']->id,
-                    'transaction_id' => (string) ($result['transactionId'] ?? ''),
-                    'amount' => (string) $result['amount'],
-                    'currency' => 'ETB',
-                    'screen' => 'wallet',
-                    'status' => 'APPROVED',
-                    'requestId' => (string) $result['request']->id,
-                    'balance' => (string) $result['newBalance'],
-                ]
-            )->afterCommit();
+            $payload = [
+                'type' => 'wallet_deposit_approved',
+                'deposit_id' => (string) $result['request']->id,
+                'transaction_id' => (string) ($result['transactionId'] ?? ''),
+                'amount' => (string) $result['request']->amount,
+                'status' => 'APPROVED',
+                'screen' => 'wallet',
+                'currency' => (string) ($result['request']->currency ?: 'ETB'),
+                'balance' => (string) $result['newBalance'],
+            ];
+            DB::afterCommit(function () use ($result, $payload) {
+                $job = new \App\Jobs\SendPushNotificationJob(
+                    'driver',
+                    (string) $result['driver']->id,
+                    (string) $result['title'],
+                    (string) $result['body'],
+                    $payload
+                );
+                // Reliable on cPanel/shared hosting: send now when no queue worker is configured.
+                if (config('queue.default') === 'sync') {
+                    dispatch_sync($job);
+                } else {
+                    dispatch($job);
+                }
+            });
         }
 
         return $result['request'];
