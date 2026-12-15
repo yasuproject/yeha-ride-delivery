@@ -59,6 +59,19 @@ class FcmService
     }
 
     /** @return array<string,mixed> */
+    public function isConfigured(): bool
+    {
+        $cfg = $this->config();
+        if (!($cfg['enabled'] ?? true)) return false;
+        $json = trim((string) ($cfg['serviceAccountJson'] ?? ''));
+        $path = trim((string) ($cfg['serviceAccountPath'] ?? ''));
+        $serverKey = trim((string) ($cfg['serverKey'] ?? ''));
+        if ($json !== '' || $serverKey !== '') return true;
+        if ($path === '') return false;
+        if (is_file($path)) return true;
+        return is_file(base_path($path));
+    }
+
     private function config(): array
     {
         $cfg = [
