@@ -15,8 +15,6 @@ const overview = ref({});
 const recharges = ref([]);
 const banks = ref([]);
 const settings = ref({});
-const fcmSettings = ref({ enabled: false, projectId: 'yeha-ride', serverKey: '', serviceAccountJson: '', hasServerKey: false, hasServiceAccount: false });
-const fcmSaving = ref(false);
 const transactions = ref([]);
 const drivers = ref([]);
 const statusFilter = ref('');
@@ -61,11 +59,10 @@ const filteredRecharges = computed(() => statusFilter.value ? recharges.value.fi
 async function loadAll() {
   loading.value = true;
   try {
-    const [o, r, b, s, t, d, f] = await Promise.all([
-      walletService.overview(), walletService.recharges(), walletService.banks(), walletService.settings(), walletService.transactions(), walletService.drivers(), walletService.getFcmSettings().catch(() => null)
+    const [o, r, b, s, t, d] = await Promise.all([
+      walletService.overview(), walletService.recharges(), walletService.banks(), walletService.settings(), walletService.transactions(), walletService.drivers()
     ]);
     overview.value = o || {}; recharges.value = r || []; banks.value = b || []; settings.value = s || {}; transactions.value = t || []; drivers.value = d || [];
-    if (f) fcmSettings.value = { ...fcmSettings.value, ...f, serverKey: '', serviceAccountJson: '' };
   } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Failed to load wallet data'); }
   finally { loading.value = false; }
 }
@@ -128,21 +125,6 @@ async function saveSettings() {
   } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Save failed'); }
 }
 
-async function saveFcmSettings() {
-  fcmSaving.value = true;
-  try {
-    const payload = {
-      enabled: !!fcmSettings.value.enabled,
-      projectId: fcmSettings.value.projectId || '',
-    };
-    if (fcmSettings.value.serverKey && fcmSettings.value.serverKey !== '********') payload.serverKey = fcmSettings.value.serverKey;
-    if (fcmSettings.value.serviceAccountJson && fcmSettings.value.serviceAccountJson !== '[saved]') payload.serviceAccountJson = fcmSettings.value.serviceAccountJson;
-    const res = await walletService.updateFcmSettings(payload);
-    fcmSettings.value = { ...fcmSettings.value, ...res, serverKey: '', serviceAccountJson: '' };
-    toast.success('FCM settings saved');
-  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Failed to save FCM settings'); }
-  finally { fcmSaving.value = false; }
-}
 
 function money(v){ return formatCurrency(Number(v||0), tenantStore.branding.currency || 'ETB'); }
 onMounted(loadAll);
@@ -216,27 +198,6 @@ onMounted(loadAll);
       </div>
       <button class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" @click="saveSettings">Save settings</button>
 
-      <div class="mt-6 border-t border-neutral-200 pt-5 dark:border-neutral-800">
-        <h3 class="text-base font-bold">Firebase / FCM Notifications</h3>
-        <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">Save FCM config here to send wallet/recharge push notifications to driver app and dashboard.</p>
-        <div class="mt-4 space-y-4">
-          <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="fcmSettings.enabled" /> Enable FCM notifications</label>
-          <label class="block text-sm">Firebase Project ID
-            <input v-model="fcmSettings.projectId" type="text" placeholder="yeha-ride" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" />
-          </label>
-          <label class="block text-sm">FCM Server Key (legacy, optional)
-            <input v-model="fcmSettings.serverKey" type="password" :placeholder="fcmSettings.hasServerKey ? 'Saved (leave blank to keep)' : 'Paste server key'" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" />
-          </label>
-          <label class="block text-sm">Service Account JSON (recommended, HTTP v1)
-            <textarea v-model="fcmSettings.serviceAccountJson" rows="6" :placeholder="fcmSettings.hasServiceAccount ? 'Saved (leave blank to keep)' : 'Paste full Firebase service account JSON'" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-950"></textarea>
-          </label>
-          <div class="text-xs text-neutral-500 dark:text-neutral-400">
-            <div>Server key saved: {{ fcmSettings.hasServerKey ? 'Yes' : 'No' }}</div>
-            <div>Service account saved: {{ fcmSettings.hasServiceAccount ? 'Yes' : 'No' }}</div>
-          </div>
-          <button class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-amber-300 dark:bg-amber-400 dark:text-neutral-950" :disabled="fcmSaving" @click="saveFcmSettings">{{ fcmSaving ? 'Saving...' : 'Save FCM settings' }}</button>
-        </div>
-      </div>
     </div>
 
     <div v-if="tab==='transactions'">
