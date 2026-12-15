@@ -35,8 +35,6 @@ const auditLogs = ref([]);
 
 const rbacModules = [
   'company_dashboard',
-  'dispatch',
-  'call_center',
   'drivers',
   'passengers',
   'rides',
@@ -330,10 +328,6 @@ watch(
           <label class="flex items-center gap-2.5 text-sm font-medium text-neutral-900 dark:text-neutral-100">
             <input v-model="moduleForm.delivery" type="checkbox" class="rounded text-amber-600" />
             <span>Enable Delivery &amp; Courier Module</span>
-          </label>
-          <label class="flex items-center gap-2.5 text-sm font-medium text-neutral-900 dark:text-neutral-100">
-            <input v-model="moduleForm.callCenter" type="checkbox" class="rounded text-amber-600" />
-            <span>Enable Call Center Desk</span>
           </label>
           <label class="flex items-center gap-2.5 text-sm font-medium text-neutral-900 dark:text-neutral-100">
             <input v-model="moduleForm.walletPayouts" type="checkbox" class="rounded text-amber-600" />

@@ -32,24 +32,7 @@ export const realtimeService = (() => {
       },
     });
 
-    const dispatchChannel = client.channels.get(channels.dispatch);
     const driverChannel = client.channels.get(channels.drivers);
-    const subscriptions = [
-      ['trip.requested', 'ride:requested'],
-      ['trip.accepted', 'ride:accepted'],
-      ['trip.rejected', 'ride:rejected'],
-      ['trip.expired', 'ride:expired'],
-      ['trip.assigned', 'ride:assigned'],
-      ['trip.cancelled', 'ride:cancelled'],
-      ['trip.arriving', 'ride:arriving'],
-      ['trip.arrived', 'ride:arrived'],
-      ['trip.started', 'ride:started'],
-      ['trip.completed', 'ride:completed'],
-    ];
-
-    for (const [event, localEvent] of subscriptions) {
-      await dispatchChannel.subscribe(event, (message) => emit(localEvent, message.data));
-    }
     await driverChannel.subscribe(['driver.online', 'driver.offline', 'driver.location', 'availability.changed'], (message) => {
       emit('driver:presence', message.data);
     });

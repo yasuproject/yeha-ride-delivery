@@ -34,7 +34,6 @@ const form = ref({
   supportPhone: '',
   subscriptionPlan: 'growth',
   deliveryModule: true,
-  callCenterModule: true,
 });
 
 const companies = computed(() => tenantStore.companies);
@@ -68,7 +67,6 @@ function openCreateDrawer() {
     supportPhone: '+251 34 ',
     subscriptionPlan: 'growth',
     deliveryModule: true,
-    callCenterModule: true,
   };
   drawerOpen.value = true;
 }
@@ -86,7 +84,6 @@ function openEditDrawer(comp) {
     supportPhone: comp.branding.supportPhone,
     subscriptionPlan: comp.subscriptionPlan,
     deliveryModule: comp.modules.delivery,
-    callCenterModule: comp.modules.callCenter,
   };
   drawerOpen.value = true;
 }
@@ -109,7 +106,6 @@ async function saveCompany() {
       modules: {
         ...editingCompany.value.modules,
         delivery: form.value.deliveryModule,
-        callCenter: form.value.callCenterModule,
       },
     });
     settingsService.recordAudit({
@@ -150,7 +146,6 @@ async function saveCompany() {
       modules: {
         rideHailing: true,
         delivery: form.value.deliveryModule,
-        callCenter: form.value.callCenterModule,
         corporateAccounts: false,
         walletPayouts: true,
       },
@@ -309,11 +304,11 @@ onMounted(async () => {
         </div>
         <div class="border-t border-neutral-200 pt-3 dark:border-neutral-800">
           <div class="font-bold text-neutral-950 dark:text-white">Ably Real-Time Channels</div>
-          <div class="mt-1 font-medium text-neutral-700 dark:text-neutral-200">Scoped channels: tenant:{id}:dispatch &amp; drivers</div>
+          <div class="mt-1 font-medium text-neutral-700 dark:text-neutral-200">Scoped channel: tenant:{id}:drivers</div>
         </div>
         <div class="border-t border-neutral-200 pt-3 dark:border-neutral-800">
-          <div class="font-bold text-neutral-950 dark:text-white">Google Maps Dispatch</div>
-          <div class="mt-1 font-medium text-neutral-700 dark:text-neutral-200">AdvancedMarkerElement + Routes API configured</div>
+          <div class="font-bold text-neutral-950 dark:text-white">Google Maps &amp; Routing</div>
+          <div class="mt-1 font-medium text-neutral-700 dark:text-neutral-200">Maps and route services configured</div>
         </div>
       </div>
     </div>
@@ -382,10 +377,6 @@ onMounted(async () => {
           <label class="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
             <input v-model="form.deliveryModule" type="checkbox" class="rounded text-amber-600" />
             <span>{{ t('nav.deliveries') }}</span>
-          </label>
-          <label class="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
-            <input v-model="form.callCenterModule" type="checkbox" class="rounded text-amber-600" />
-            <span>{{ t('nav.callCenter') }}</span>
           </label>
         </div>
       </form>

@@ -45,7 +45,6 @@ class DriverAvailabilityController extends Controller
         $clientId = 'driver:' . $driver->id;
         $capability = [
             $ably->prefix() . ':drivers' => ['subscribe', 'publish', 'presence'],
-            $ably->prefix() . ':dispatch' => ['subscribe'],
             $ably->prefix() . ':driver:' . $driver->id => ['subscribe', 'publish', 'presence'],
         ];
 
@@ -56,7 +55,6 @@ class DriverAvailabilityController extends Controller
                 'channel' => $ably->prefix() . ':driver:' . $driver->id,
                 'channels' => [
                     'drivers' => $ably->prefix() . ':drivers',
-                    'dispatch' => $ably->prefix() . ':dispatch',
                 ],
             ],
         ]);
@@ -82,7 +80,6 @@ class DriverAvailabilityController extends Controller
         $clientId = 'admin:' . ($user?->id ?? 'dashboard');
         $capability = [
             $ably->prefix() . ':drivers' => ['subscribe', 'presence'],
-            $ably->prefix() . ':dispatch' => ['subscribe', 'publish'],
             $ably->prefix() . ':driver:*' => ['subscribe', 'presence'],
         ];
         return response()->json([
@@ -91,7 +88,6 @@ class DriverAvailabilityController extends Controller
                 'clientId' => $clientId,
                 'channels' => [
                     'drivers' => $ably->prefix() . ':drivers',
-                    'dispatch' => $ably->prefix() . ':dispatch',
                 ],
             ],
         ]);

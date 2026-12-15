@@ -9,7 +9,6 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
-  Headphones,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -48,8 +47,7 @@ const mainScrollRef = ref(null);
 const allNavItems = [
   { to: '/super-admin', labelKey: 'nav.superAdmin', module: 'super_admin_dashboard', icon: ShieldCheck },
   { to: '/admin', labelKey: 'nav.dashboard', module: 'company_dashboard', icon: LayoutDashboard },
-  { to: '/dispatcher', labelKey: 'nav.dispatch', module: 'dispatch', icon: MapPin },
-  { to: '/call-center', labelKey: 'nav.callCenter', module: 'call_center', icon: Headphones },
+  { to: '/dispatcher', labelKey: 'nav.dispatch', module: null, icon: MapPin },
   { to: '/drivers', labelKey: 'nav.drivers', module: 'drivers', icon: Car },
   { to: '/places', labelKey: 'nav.places', module: null, icon: MapPinned },
   { to: '/passengers', labelKey: 'nav.passengers', module: 'passengers', icon: Users },

@@ -68,7 +68,6 @@ class AblyService
         $prefix = $this->prefix();
         return [
             $prefix . ':drivers' => ['subscribe', 'publish', 'presence'],
-            $prefix . ':dispatch' => ['subscribe'],
             $prefix . ':driver:*' => ['subscribe', 'publish', 'presence'],
         ];
     }
@@ -110,16 +109,10 @@ class AblyService
             'channelPrefix' => $this->prefix(),
             'channels' => [
                 'drivers' => $this->prefix() . ':drivers',
-                'dispatch' => $this->prefix() . ':dispatch',
             ],
             'tokenTtlSeconds' => (int) config('services.ably.token_ttl_seconds', 3600),
             'heartbeatIntervalSeconds' => (int) config('services.ably.heartbeat_interval_seconds', 30),
             'staleTimeoutSeconds' => (int) config('services.ably.stale_timeout_seconds', 180),
-            'dispatch' => [
-                'radiusKm' => (float) config('dispatch.radius_km', 8),
-                'offerTimeoutSeconds' => (int) config('dispatch.offer_timeout_seconds', 25),
-                'maxAttempts' => (int) config('dispatch.max_attempts', 5),
-            ],
         ];
     }
 }

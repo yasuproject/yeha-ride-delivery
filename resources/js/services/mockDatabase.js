@@ -39,7 +39,6 @@ const mockCompanies = [
     modules: {
       rideHailing: true,
       delivery: true,
-      callCenter: true,
       corporateAccounts: true,
       walletPayouts: true
     },
@@ -67,8 +66,6 @@ const ALL_MODULES = [
   "super_admin_dashboard",
   "companies",
   "company_dashboard",
-  "dispatch",
-  "call_center",
   "drivers",
   "passengers",
   "rides",
@@ -136,8 +133,6 @@ const mockRoles = [
     permissions: {
       ...emptyPerms(),
       company_dashboard: ["view", "export"],
-      dispatch: ["view", "create", "edit", "assign"],
-      call_center: ["view", "create", "assign"],
       drivers: ["view", "create", "edit", "approve", "reject"],
       passengers: ["view", "edit"],
       rides: ["view", "edit", "assign", "export"],
@@ -149,12 +144,11 @@ const mockRoles = [
   {
     key: "dispatcher",
     name: "Dispatcher",
-    description: "Real-time Mekelle dispatch map, ride creation, driver matching, and reassignment.",
+    description: "Telephone dispatch center is temporarily unavailable.",
     isSystem: true,
     defaultRoute: "/dispatcher",
     permissions: {
       ...emptyPerms(),
-      dispatch: ["view", "create", "edit", "assign"],
       drivers: ["view"],
       passengers: ["view", "create"],
       rides: ["view", "create", "edit", "assign"],
@@ -166,10 +160,9 @@ const mockRoles = [
     name: "Call Center Agent",
     description: "Telephone passenger registration, manual booking, and driver assignment.",
     isSystem: true,
-    defaultRoute: "/call-center",
+    defaultRoute: "/dispatcher",
     permissions: {
       ...emptyPerms(),
-      call_center: ["view", "create", "assign"],
       passengers: ["view", "create", "edit"],
       rides: ["view", "create"],
       drivers: ["view"]

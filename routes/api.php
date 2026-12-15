@@ -67,7 +67,6 @@ Route::prefix('v1')->group(function () {
         Route::post('trips/{ride}/start', [DriverTripController::class, 'start'])->middleware('throttle:60,1');
         Route::post('trips/{ride}/arriving', [DriverTripController::class, 'arriving'])->middleware('throttle:60,1');
         Route::post('trips/{ride}/arrived', [DriverTripController::class, 'arrived'])->middleware('throttle:60,1');
-        Route::post('trips/{ride}/cancel', [DriverTripController::class, 'cancel'])->middleware('throttle:30,1');
         Route::post('trips/{ride}/track', [DriverTripController::class, 'track'])->middleware('throttle:240,1');
         Route::post('trips/{ride}/complete', [DriverTripController::class, 'complete'])->middleware('throttle:30,1');
 
@@ -76,11 +75,6 @@ Route::prefix('v1')->group(function () {
         Route::post('availability/heartbeat', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'heartbeat']);
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
-
-        // Dispatch offers (telephone dispatch -> driver)
-        Route::get('dispatch/offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'offers']);
-        Route::post('dispatch/offers/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'accept']);
-        Route::post('dispatch/offers/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'reject']);
 
         // Driver app data (production; DB-backed)
         Route::get('bootstrap', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'bootstrap']);
@@ -142,32 +136,9 @@ Route::prefix('v1')->group(function () {
         Route::post('passengers', [PassengerController::class, 'store']);
         Route::patch('passengers/{passenger}', [PassengerController::class, 'update']);
 
-        // Dispatch, rides & deliveries
+        // Rides & deliveries
         Route::get('rides', [RideController::class, 'index']);
-        Route::post('dispatch/bookings', [RideController::class, 'storeBooking'])
-            ->middleware('dispatch.permission:create');
-        Route::post('dispatch/{ride}/assign', [RideController::class, 'assign'])
-            ->middleware('dispatch.permission:assign');
-        Route::patch('rides/{ride}/status', [RideController::class, 'updateStatus'])
-            ->middleware('dispatch.permission:edit');
-
-        // Dispatch center (telephone booking workflow)
-        Route::get('dispatch/passengers/lookup', [\App\Http\Controllers\Api\V1\DispatchController::class, 'lookupPassenger'])
-            ->middleware('dispatch.permission:view');
-        Route::post('dispatch/passengers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'storePassenger'])
-            ->middleware('dispatch.permission:create');
-        Route::get('dispatch/drivers/nearby', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers'])
-            ->middleware('dispatch.permission:view');
-        Route::get('dispatch/bookings/{ride}', [\App\Http\Controllers\Api\V1\DispatchController::class, 'showBooking'])
-            ->middleware('dispatch.permission:view');
-        Route::patch('dispatch/bookings/{ride}', [\App\Http\Controllers\Api\V1\DispatchController::class, 'updateBooking'])
-            ->middleware('dispatch.permission:edit');
-        Route::post('dispatch/bookings/{ride}/cancel', [\App\Http\Controllers\Api\V1\DispatchController::class, 'cancel'])
-            ->middleware('dispatch.permission:edit');
-        Route::post('dispatch/bookings/{ride}/retry', [\App\Http\Controllers\Api\V1\DispatchController::class, 'retry'])
-            ->middleware('dispatch.permission:assign');
-        Route::post('dispatch/offers/expire', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'expirePending'])
-            ->middleware('dispatch.permission:manage');
+        Route::patch('rides/{ride}/status', [RideController::class, 'updateStatus']);
 
         Route::get('deliveries', [DeliveryController::class, 'index']);
         Route::post('deliveries', [DeliveryController::class, 'store']);

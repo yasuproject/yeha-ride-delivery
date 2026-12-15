@@ -7,7 +7,6 @@ use App\Models\Company;
 use App\Models\FareSetting;
 use App\Models\Passenger;
 use App\Models\Ride;
-use App\Services\DispatchMatchingService;
 use App\Services\FareCalculator;
 use App\Services\WalletService;
 use App\Support\EthiopianPhone;
@@ -302,28 +301,6 @@ class DriverTripController extends Controller
     public function arrived(Request $request, string $rideId): JsonResponse
     {
         return $this->updateDispatchPhase($request, $rideId, 'arrived', 'trip.arrived');
-    }
-
-    public function cancel(Request $request, string $rideId, DispatchMatchingService $matching): JsonResponse
-    {
-        $ride = $this->driverRide($request, $rideId);
-        if ($ride instanceof JsonResponse) {
-            return $ride;
-        }
-
-        $data = $request->validate([
-            'reason' => ['nullable', 'string', 'max:500'],
-        ]);
-        $result = $matching->cancelRide(
-            $ride->id,
-            $data['reason'] ?? 'Cancelled by driver',
-            $request->attributes->get('driver')->name ?: 'driver'
-        );
-        if (! $result['ok']) {
-            return response()->json($result, $result['status']);
-        }
-
-        return response()->json(['data' => $result['ride']->toApiArray()]);
     }
 
     private function updateDispatchPhase(Request $request, string $rideId, string $status, string $event): JsonResponse
@@ -792,7 +769,6 @@ class DriverTripController extends Controller
             }
             $prefix = $ably->prefix();
             $ably->publish($prefix . ':driver:' . $ride->driver_id, $event, $payload);
-            $ably->publish($prefix . ':dispatch', $event, $payload);
         } catch (Throwable $e) {
             report($e);
         }
