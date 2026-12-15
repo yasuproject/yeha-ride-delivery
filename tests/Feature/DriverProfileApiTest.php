@@ -30,6 +30,7 @@ class DriverProfileApiTest extends TestCase
             'earnings_today' => 350,
             'wallet_balance' => 1200,
             'password' => Hash::make('secret123'),
+            'first_login_verified_at' => now(),
         ], $overrides));
     }
 

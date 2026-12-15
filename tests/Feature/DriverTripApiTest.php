@@ -27,6 +27,7 @@ class DriverTripApiTest extends TestCase
             'availability' => 'online',
             'verification_status' => 'approved',
             'api_token_hash' => hash('sha256', $token),
+            'wallet_balance' => 500,
         ]);
     }
 

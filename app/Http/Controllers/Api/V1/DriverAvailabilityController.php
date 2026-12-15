@@ -155,6 +155,7 @@ class DriverAvailabilityController extends Controller
 
         $payload = $this->payload($result['driver'], $ably);
         $this->publish($ably, $result['driver'], $payload, 'availability.changed');
+        $this->publish($ably, $result['driver'], $payload, $result['driver']->availability === 'online' ? 'driver.online' : 'driver.offline');
 
         return response()->json(['data' => $payload]);
     }
@@ -211,7 +212,10 @@ class DriverAvailabilityController extends Controller
         // Publish lightweight heartbeat/presence (non-blocking best effort).
         try {
             $fresh = Driver::find($driver->id);
-            if ($fresh) $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
+            if ($fresh) {
+                $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
+                $this->publish($ably, $fresh, $payload, 'driver.location');
+            }
         } catch (\Throwable $e) { report($e); }
 
         return response()->json(['data' => $payload]);

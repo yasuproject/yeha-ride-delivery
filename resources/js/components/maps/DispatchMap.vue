@@ -11,6 +11,10 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  rides: {
+    type: Array,
+    default: () => [],
+  },
   selectedDriverId: {
     type: String,
     default: null,
@@ -27,6 +31,7 @@ const props = defineProps({
 
 const emit = defineEmits({
   'select-driver': (driver) => true,
+  'map-click': (point) => point && typeof point.lat === 'number',
 });
 
 const { t, locale } = useI18n();
@@ -42,6 +47,7 @@ let mapsOptionsInitialized = false;
 let mapInstance = null;
 let infoWindow = null;
 let driverMarkers = [];
+let bookingMarkers = [];
 let waypointMarkers = [];
 let routePolyline = null;
 let lastRouteKey = '';
@@ -77,6 +83,9 @@ function isQuotaError(err) {
     msg.includes('OverQuotaMapError') ||
     msg.includes('429')
   );
+  const activeMapBookings = computed(() =>
+    props.rides.filter((ride) => !['completed', 'cancelled'].includes(ride.status) && ride.pickup?.lat && ride.pickup?.lng)
+  );
 }
 
 async function initGoogleMap() {
@@ -109,6 +118,11 @@ async function initGoogleMap() {
     });
 
     infoWindow = new InfoWindow();
+    mapInstance.addListener('click', (e) => {
+      const lat = e?.latLng?.lat?.();
+      const lng = e?.latLng?.lng?.();
+      if (typeof lat === 'number' && typeof lng === 'number') emit('map-click', { lat, lng });
+    });
     usingGoogleMaps.value = true;
     mapLoadFailed.value = false;
 
@@ -125,6 +139,8 @@ async function initGoogleMap() {
 function clearMapOverlays() {
   driverMarkers.forEach((m) => (m.map = null));
   driverMarkers = [];
+  bookingMarkers.forEach((m) => (m.map = null));
+  bookingMarkers = [];
   waypointMarkers.forEach((m) => (m.map = null));
   waypointMarkers = [];
   if (routePolyline) {
@@ -142,6 +158,8 @@ async function syncMarkersAndRoute() {
 
     driverMarkers.forEach((m) => (m.map = null));
     driverMarkers = [];
+    bookingMarkers.forEach((m) => (m.map = null));
+    bookingMarkers = [];
     waypointMarkers.forEach((m) => (m.map = null));
     waypointMarkers = [];
 
@@ -192,6 +210,18 @@ async function syncMarkersAndRoute() {
       });
 
       driverMarkers.push(marker);
+    }
+
+    for (const ride of props.rides.filter((item) => !['completed', 'cancelled'].includes(item.status))) {
+      const pickup = ride.pickup;
+      if (!pickup?.lat || !pickup?.lng) continue;
+      const marker = new AdvancedMarkerElement({
+        map: mapInstance,
+        position: { lat: Number(pickup.lat), lng: Number(pickup.lng) },
+        title: `${ride.reference || ride.id}: ${pickup.name || pickup.address || 'Pickup'}`,
+        content: createMarkerBadge(ride.reference || 'Booking', '#7C3AED', '#FFFFFF'),
+      });
+      bookingMarkers.push(marker);
     }
 
     if (props.pickup) {
@@ -315,7 +345,7 @@ const fallbackDest = computed(() =>
 );
 
 watch(
-  () => [props.drivers, props.selectedDriverId, props.pickup, props.destination],
+  () => [props.drivers, props.rides, props.selectedDriverId, props.pickup, props.destination],
   () => {
     void syncMarkersAndRoute();
     if (mapInstance && props.selectedDriverId) {
@@ -364,6 +394,7 @@ onBeforeUnmount(() => {
     <div
       v-if="!usingGoogleMaps || mapLoadFailed"
       class="relative h-full min-h-[460px] w-full overflow-hidden bg-neutral-100 dark:bg-neutral-950"
+      @click="(e) => { const r = e.currentTarget.getBoundingClientRect(); const x=(e.clientX-r.left)/r.width; const y=(e.clientY-r.top)/r.height; const minLat=13.45,maxLat=13.535,minLng=39.445,maxLng=39.555; const lat=maxLat-y*(maxLat-minLat); const lng=minLng+x*(maxLng-minLng); emit('map-click',{lat:Number(lat.toFixed(6)),lng:Number(lng.toFixed(6))}); }"
     >
       <svg class="absolute inset-0 h-full w-full" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
         <defs>
@@ -439,6 +470,20 @@ onBeforeUnmount(() => {
         }"
       >
         {{ drv.name.split(' ')[0] }} A� {{ drv.plateNumber.slice(-5) }}
+      </button>
+
+      <button
+        v-for="ride in activeMapBookings"
+        :key="ride.id"
+        type="button"
+        @click="emit('map-click', { lat: Number(ride.pickup.lat), lng: Number(ride.pickup.lng) })"
+        class="absolute -translate-x-1/2 -translate-y-1/2 rounded-md border border-violet-300 bg-violet-700 px-2 py-1 text-[10px] font-bold text-white shadow"
+        :style="{
+          left: `${projectPoint(Number(ride.pickup.lat), Number(ride.pickup.lng)).x}%`,
+          top: `${projectPoint(Number(ride.pickup.lat), Number(ride.pickup.lng)).y}%`,
+        }"
+      >
+        {{ ride.reference || 'Booking' }}
       </button>
     </div>
 

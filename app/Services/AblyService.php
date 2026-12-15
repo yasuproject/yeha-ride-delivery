@@ -81,12 +81,13 @@ class AblyService
 
     public function publish(string $channel, string $name, array $data): bool
     {
-        if (!$this->enabled()) {
+        $key = $this->configuredKey();
+        if ($key === '' || !str_contains($key, ':')) {
             return false;
         }
 
-        $key = (string) config('services.ably.key');
-        $response = Http::withBasicAuth(strstr($key, ':', true) ?: $key, substr((string) strstr($key, ':'), 1))
+        [$keyName, $secret] = explode(':', $key, 2);
+        $response = Http::withBasicAuth($keyName, $secret)
             ->timeout(8)
             ->acceptJson()
             ->post('https://rest.ably.io/channels/' . rawurlencode($channel) . '/messages', [
@@ -99,7 +100,7 @@ class AblyService
 
     public function configForClient(): array
     {
-        $key = (string) config('services.ably.key');
+        $key = $this->configuredKey();
         $keyName = str_contains($key, ':') ? strstr($key, ':', true) : null;
 
         return [
@@ -114,6 +115,11 @@ class AblyService
             'tokenTtlSeconds' => (int) config('services.ably.token_ttl_seconds', 3600),
             'heartbeatIntervalSeconds' => (int) config('services.ably.heartbeat_interval_seconds', 30),
             'staleTimeoutSeconds' => (int) config('services.ably.stale_timeout_seconds', 180),
+            'dispatch' => [
+                'radiusKm' => (float) config('dispatch.radius_km', 8),
+                'offerTimeoutSeconds' => (int) config('dispatch.offer_timeout_seconds', 25),
+                'maxAttempts' => (int) config('dispatch.max_attempts', 5),
+            ],
         ];
     }
 }

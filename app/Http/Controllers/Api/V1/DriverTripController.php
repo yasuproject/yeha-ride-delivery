@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\FareSetting;
 use App\Models\Passenger;
 use App\Models\Ride;
+use App\Services\DispatchMatchingService;
 use App\Services\FareCalculator;
 use App\Services\WalletService;
 use App\Support\EthiopianPhone;
@@ -291,6 +292,82 @@ class DriverTripController extends Controller
             'data' => $ride->fresh()->toApiArray(),
             'serverTime' => now()->toISOString(),
         ]);
+    }
+
+    public function arriving(Request $request, string $rideId): JsonResponse
+    {
+        return $this->updateDispatchPhase($request, $rideId, 'driver_arriving', 'trip.arriving');
+    }
+
+    public function arrived(Request $request, string $rideId): JsonResponse
+    {
+        return $this->updateDispatchPhase($request, $rideId, 'arrived', 'trip.arrived');
+    }
+
+    public function cancel(Request $request, string $rideId, DispatchMatchingService $matching): JsonResponse
+    {
+        $ride = $this->driverRide($request, $rideId);
+        if ($ride instanceof JsonResponse) {
+            return $ride;
+        }
+
+        $data = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $result = $matching->cancelRide(
+            $ride->id,
+            $data['reason'] ?? 'Cancelled by driver',
+            $request->attributes->get('driver')->name ?: 'driver'
+        );
+        if (! $result['ok']) {
+            return response()->json($result, $result['status']);
+        }
+
+        return response()->json(['data' => $result['ride']->toApiArray()]);
+    }
+
+    private function updateDispatchPhase(Request $request, string $rideId, string $status, string $event): JsonResponse
+    {
+        $driver = $request->attributes->get('driver');
+        $result = DB::transaction(function () use ($driver, $rideId, $status) {
+            $ride = Ride::where('id', $rideId)
+                ->where('driver_id', $driver->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+                return ['ride' => null, 'message' => 'Trip is already closed.'];
+            }
+
+            $allowed = $status === 'driver_arriving'
+                ? ['accepted', 'driver_assigned']
+                : ['accepted', 'driver_arriving'];
+            if (! in_array($ride->status, $allowed, true)) {
+                return ['ride' => null, 'message' => 'Trip is not in a valid phase for this update.'];
+            }
+
+            $ride->status = $status;
+            $ride->timeline = $this->appendTimeline($ride->timeline, $status, now());
+            $ride->save();
+            return ['ride' => $ride->fresh(), 'message' => null];
+        });
+
+        if (! $result['ride']) {
+            return response()->json([
+                'ok' => false,
+                'message' => $result['message'],
+            ], 409);
+        }
+        $ride = $result['ride'];
+
+        $this->publishTripEvent($ride, $event, [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'status' => $ride->status,
+            'driverId' => $driver->id,
+        ]);
+
+        return response()->json(['data' => $ride->toApiArray()]);
     }
 
     /**

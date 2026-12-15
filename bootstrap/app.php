@@ -14,6 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'driver.token' => \App\Http\Middleware\EnsureDriverToken::class,
+            'dispatch.permission' => \App\Http\Middleware\EnsureDispatchPermission::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
