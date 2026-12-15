@@ -102,13 +102,16 @@ class DispatchApiTest extends TestCase
 
     public function test_booking_creation_persists_normalized_passenger_and_fare(): void
     {
-        $response = $this->postJson('/api/v1/dispatch/bookings', $this->bookingPayload([
+        $payload = $this->bookingPayload([
             'clientRequestId' => 'telephone-request-1',
-        ]));
+        ]);
+        unset($payload['paymentMethod']);
+        $response = $this->postJson('/api/v1/dispatch/bookings', $payload);
 
         $response->assertCreated()
             ->assertJsonPath('passengerPhone', '+251912345678')
             ->assertJsonPath('source', 'dispatcher')
+            ->assertJsonPath('paymentMethod', 'cash')
             ->assertJsonPath('status', 'searching');
 
         $ride = Ride::where('client_request_id', 'telephone-request-1')->firstOrFail();

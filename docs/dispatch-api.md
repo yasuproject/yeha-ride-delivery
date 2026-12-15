@@ -60,7 +60,6 @@ Response:
     "lat": 13.4932,
     "lng": 39.4692
   },
-  "paymentMethod": "cash",
   "source": "dispatcher",
   "notes": "Call passenger at the gate"
 }
