@@ -102,14 +102,17 @@ class NotificationController extends Controller
         $fcmConfigured = false;
         try { $fcmConfigured = app(\App\Services\FcmService::class)->isConfigured(); } catch (\Throwable $e) {}
 
+        $payload = $campaign->toApiArray();
+        $payload['meta'] = [
+            'targetedDrivers' => $recipientCount,
+            'queuedPushJobs' => $sentTokens,
+            'fcmConfigured' => $fcmConfigured,
+            'test' => $test,
+        ];
+
         return response()->json([
-            'data' => $campaign->toApiArray(),
-            'meta' => [
-                'targetedDrivers' => $recipientCount,
-                'queuedPushJobs' => $sentTokens,
-                'fcmConfigured' => $fcmConfigured,
-                'test' => $test,
-            ],
+            'data' => $payload,
+            'meta' => $payload['meta'],
         ], 201);
     }
 

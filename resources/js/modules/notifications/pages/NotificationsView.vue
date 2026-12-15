@@ -37,33 +37,59 @@ function applyTemplate(tpl) {
   form.value.channel = tpl.channel;
 }
 
+const sending = ref(false);
+
 async function handleSend() {
-  if (!form.value.title.trim() || !form.value.message.trim()) return;
-  const stats = tenantStore.activeTenant?.stats || {};
-  const recipientCount =
-    form.value.audience === 'all_drivers'
-      ? (stats.totalDrivers || 0)
-      : form.value.audience === 'all_passengers'
-      ? (stats.totalPassengers || 0)
-      : 1;
-  const created = await supportService.sendBroadcast(tenantStore.activeCompanyId, {
-    ...form.value,
-    recipientCount,
-  });
-  campaigns.value.unshift(created);
-  form.value.title = '';
-  form.value.message = '';
-  toastStore.push({ title: created.title || 'Notification sent', description: 'Sent to drivers (FCM + in-app)', variant: 'success' });
+  if (!form.value.title.trim() || !form.value.message.trim()) {
+    toastStore.push({ title: 'Missing fields', description: 'Title and message are required.', variant: 'error' });
+    return;
+  }
+  sending.value = true;
+  try {
+    const stats = tenantStore.activeTenant?.stats || {};
+    const recipientCount =
+      form.value.audience === 'all_drivers'
+        ? (stats.totalDrivers || 0)
+        : form.value.audience === 'all_passengers'
+        ? (stats.totalPassengers || 0)
+        : 1;
+    const created = await supportService.sendBroadcast(tenantStore.activeCompanyId, {
+      ...form.value,
+      recipientCount,
+    });
+    campaigns.value.unshift(created);
+    form.value.title = '';
+    form.value.message = '';
+    const meta = created?.meta || {};
+    const extra = meta.fcmConfigured === false ? ' (FCM not configured on server)' : '';
+    toastStore.push({ title: created.title || 'Notification sent', description: `Sent to ${meta.targetedDrivers ?? recipientCount} driver(s).${extra}`, variant: meta.fcmConfigured === false ? 'warning' : 'success' });
+  } catch (e) {
+    toastStore.push({ title: 'Send failed', description: e?.response?.data?.message || e?.message || 'Could not send notification.', variant: 'error' });
+  } finally {
+    sending.value = false;
+  }
 }
 
 async function handleTestSend() {
-  if (!form.value.title.trim() || !form.value.message.trim()) return;
-  const created = await supportService.testBroadcast(tenantStore.activeCompanyId, {
-    ...form.value,
-    recipientCount: 1,
-  });
-  campaigns.value.unshift(created);
-  toastStore.push({ title: created.title || 'Test notification sent', description: 'Test sent to one driver (FCM + in-app)', variant: 'success' });
+  if (!form.value.title.trim() || !form.value.message.trim()) {
+    toastStore.push({ title: 'Missing fields', description: 'Title and message are required.', variant: 'error' });
+    return;
+  }
+  sending.value = true;
+  try {
+    const created = await supportService.testBroadcast(tenantStore.activeCompanyId, {
+      ...form.value,
+      recipientCount: 1,
+    });
+    campaigns.value.unshift(created);
+    const meta = created?.meta || {};
+    const extra = meta.fcmConfigured === false ? ' (FCM not configured on server)' : '';
+    toastStore.push({ title: created.title || 'Test notification sent', description: `Test sent to ${meta.targetedDrivers ?? 1} driver(s).${extra}`, variant: meta.fcmConfigured === false ? 'warning' : 'success' });
+  } catch (e) {
+    toastStore.push({ title: 'Test send failed', description: e?.response?.data?.message || e?.message || 'Could not send test notification.', variant: 'error' });
+  } finally {
+    sending.value = false;
+  }
 }
 
 onMounted(loadNotifications);
@@ -103,13 +129,13 @@ watch(() => tenantStore.activeCompanyId, loadNotifications);
           <textarea v-model="form.message" required rows="4" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 p-3 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
         </div>
         <div class="grid grid-cols-2 gap-2">
-          <button type="button" @click="handleTestSend" class="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-bold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <button type="button" @click="handleTestSend" :disabled="sending" class="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-bold text-emerald-800 disabled:opacity-60 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200">
             <Send class="h-3.5 w-3.5" />
-            <span>Test send (1 driver)</span>
+            <span>{{ sending ? 'Sending...' : 'Test send (1 driver)' }}</span>
           </button>
-          <button type="submit" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
+          <button type="submit" :disabled="sending" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
             <Send class="h-3.5 w-3.5" />
-            <span>{{ t('notifications.sendBroadcast') }}</span>
+            <span>{{ sending ? 'Sending...' : t('notifications.sendBroadcast') }}</span>
           </button>
         </div>
         <p class="text-[11px] text-neutral-500 dark:text-neutral-400">Test send delivers to one driver. "Send" delivers to all selected drivers (FCM push + in-app notification).</p>

@@ -267,9 +267,11 @@ class FcmService
     private function channelFor(array $data): string
     {
         $type = (string) ($data['type'] ?? '');
-        return in_array($type, ['wallet_recharge', 'wallet_deposit_approved'], true)
-            ? 'yeha_wallet_approvals_v3'
-            : 'yeha_notifications';
+        if (in_array($type, ['wallet_recharge', 'wallet_deposit_approved', 'wallet_deposit_rejected'], true)) {
+            return 'yeha_wallet_approvals_v3';
+        }
+        // v2: new channel with explicit sound so existing installs get a proper alerting channel.
+        return 'yeha_notifications_v2';
     }
 
     /** @param array<string,mixed> $data */
@@ -278,16 +280,23 @@ class FcmService
         $type = (string) ($data['type'] ?? '');
         $approvedWallet = $type === 'wallet_deposit_approved'
             || ($type === 'wallet_recharge' && ($data['status'] ?? '') === 'APPROVED');
-        return $approvedWallet ? 'notification' : 'default';
+        // Use bundled notification sound for wallet approvals and admin broadcasts so
+        // background/terminated messages alert like normal messaging apps.
+        if ($approvedWallet || $type === 'admin_broadcast' || $type === '') {
+            return 'notification';
+        }
+        return 'default';
     }
 
     /** @param array<string,mixed> $data */
     private function notificationTag(array $data): string
     {
         $type = (string) ($data['type'] ?? '');
-        return in_array($type, ['wallet_recharge', 'wallet_deposit_approved'], true)
-            ? 'wallet_recharge'
-            : 'yeha_update';
+        if (in_array($type, ['wallet_recharge', 'wallet_deposit_approved', 'wallet_deposit_rejected'], true)) {
+            return 'wallet_recharge';
+        }
+        if ($type === 'admin_broadcast') return 'admin_broadcast';
+        return 'yeha_update';
     }
 
     private function googleTime(): int
