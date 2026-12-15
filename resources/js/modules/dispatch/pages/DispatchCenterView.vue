@@ -89,6 +89,9 @@ const driveTypes = [
 const bookingLoading = ref(false);
 const bookingSuccess = ref(null);
 const bookingError = ref('');
+const bookingDispatch = ref(null); // immediate offerNext() outcome from storeRide
+const bookingStatus = ref(null); // latest GET /dispatch/rides/{id}/status poll
+let bookingStatusTimer = null;
 
 // --- Stats ---
 const stats = ref(null);
@@ -291,7 +294,9 @@ const submitBooking = async () => {
 
     const res = await dispatchService.storeRide(payload);
     bookingSuccess.value = res.data;
+    bookingDispatch.value = res.dispatch || null;
     loadStats();
+    startBookingStatusPolling(res.data?.id);
   } catch (e) {
     bookingError.value = e.response?.data?.message || e.message || 'Booking failed. Please try again.';
     console.error(e);
@@ -300,7 +305,68 @@ const submitBooking = async () => {
   }
 };
 
+// --- Live dispatch status (searching -> offered -> accepted) ---
+const stopBookingStatusPolling = () => {
+  if (bookingStatusTimer) {
+    clearInterval(bookingStatusTimer);
+    bookingStatusTimer = null;
+  }
+};
+
+const startBookingStatusPolling = (rideId) => {
+  stopBookingStatusPolling();
+  if (!rideId) return;
+  bookingStatus.value = null;
+  const tick = async () => {
+    try {
+      const data = await dispatchService.getRideStatus(rideId);
+      if (!data) return;
+      bookingStatus.value = data;
+      // Terminal states: accepted driver, or ride left the searching flow.
+      if (data.status === 'accepted' || data.driver || !['searching', 'pending'].includes(data.status)) {
+        stopBookingStatusPolling();
+        loadStats();
+      }
+    } catch (e) {
+      console.warn('Could not poll dispatch status', e);
+    }
+  };
+  tick();
+  bookingStatusTimer = setInterval(tick, 4000);
+};
+
+const dispatchStatusText = computed(() => {
+  if (bookingStatus.value) {
+    const s = bookingStatus.value;
+    if (s.driver) {
+      return `Accepted by ${s.driver.name || 'a driver'}${s.driver.plate ? ` • ${s.driver.plate}` : ''}${s.driver.phone ? ` • ${s.driver.phone}` : ''}`;
+    }
+    if (s.currentOffer) {
+      const name = s.currentOffer.driverName || 'nearest driver';
+      const km = s.currentOffer.distanceToPickupKm != null ? ` (${s.currentOffer.distanceToPickupKm} km away)` : '';
+      const secs = s.currentOffer.secondsRemaining != null ? ` — expires in ${s.currentOffer.secondsRemaining}s` : '';
+      return `Offer sent to ${name}${km}${secs}`;
+    }
+    if (s.status === 'searching') return 'Searching for the nearest online driver in Mekelle…';
+    return `Status: ${s.status}`;
+  }
+  if (bookingDispatch.value?.status === 'offered') {
+    const d = bookingDispatch.value;
+    return `Offer sent to ${d.driverName || 'nearest driver'}${d.distanceToPickupKm != null ? ` (${d.distanceToPickupKm} km away)` : ''} — waiting for accept/reject`;
+  }
+  if (bookingDispatch.value?.status === 'no_driver') {
+    return 'No online driver available right now — the nearest driver coming online will be alerted automatically.';
+  }
+  if (bookingDispatch.value?.status === 'max_attempts') {
+    return 'All nearby drivers were contacted without acceptance. Please follow up manually.';
+  }
+  return 'Searching for nearest driver in Mekelle.';
+});
+
 const resetForm = () => {
+  stopBookingStatusPolling();
+  bookingDispatch.value = null;
+  bookingStatus.value = null;
   localPhone.value = '';
   firstName.value = '';
   lastName.value = '';
@@ -318,6 +384,10 @@ const resetForm = () => {
 onMounted(() => {
   loadStats();
   // Auto-select pickup target initially? User clicks tabs to switch.
+});
+
+onUnmounted(() => {
+  stopBookingStatusPolling();
 });
 </script>
 
@@ -574,7 +644,15 @@ onMounted(() => {
                 Reference: <span class="font-mono font-bold">{{ bookingSuccess.reference }}</span> •
                 {{ bookingSuccess.distanceKm }} km • {{ bookingSuccess.fareAmount }} ETB
               </div>
-              <div class="text-xs text-emerald-600 dark:text-emerald-400 mt-1">Status: {{ bookingSuccess.status }} — searching for nearest driver in Mekelle.</div>
+              <div class="text-xs text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1.5">
+                <Loader2 v-if="bookingSuccess.status === 'searching' && !bookingStatus?.driver" class="h-3.5 w-3.5 animate-spin shrink-0" />
+                <span>
+                  <template v-if="bookingStatus?.driver || bookingSuccess.status !== 'searching'">
+                    {{ dispatchStatusText }}
+                  </template>
+                  <span v-else>Status: {{ bookingSuccess.status }} — {{ dispatchStatusText }}</span>
+                </span>
+              </div>
             </div>
           </div>
           <button @click="resetForm" class="mt-4 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors">New Booking</button>

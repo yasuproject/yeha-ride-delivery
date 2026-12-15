@@ -12,6 +12,7 @@ use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 class DriverDispatchController extends Controller
@@ -58,16 +59,19 @@ class DriverDispatchController extends Controller
     {
         $driver = $this->getDriver($request);
 
-        // Auto-expire stale offers
-        DispatchOffer::where('driver_id', $driver->id)
-            ->where('status', 'pending')
-            ->where('expires_at', '<', now())
-            ->update(['status' => 'expired']);
+        // Lazy expiry sweep: expire anything stale (any driver) and cascade
+        // searching rides to the next candidate. Cheap no-op when nothing due.
+        try {
+            $this->offerService->expireStaleOffers();
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         $offers = DispatchOffer::with('ride')
             ->where('driver_id', $driver->id)
             ->where('status', 'pending')
             ->where('expires_at', '>=', now())
+            ->orderBy('expires_at')
             ->get();
 
         $data = $offers->map(function (DispatchOffer $offer) {
@@ -75,15 +79,11 @@ class DriverDispatchController extends Controller
             if (! $ride || $ride->status !== 'searching') {
                 return null;
             }
-            return [
-                'id' => $ride->id,
-                'rideId' => $ride->id,
-                'ride' => $ride->toApiArray(),
-                'distanceToPickupKm' => (float) $offer->distance_km,
-                'expiresAt' => $offer->expires_at?->toIso8601String(),
-                'fareAmount' => (float) $ride->fare_amount,
-                'paymentMethod' => $ride->payment_method,
-            ];
+            // Same rich payload as the Ably trip.requested push.
+            return array_merge(
+                ['id' => $ride->id],
+                $this->offerService->offerPayload($ride, $offer)
+            );
         })->filter()->values();
 
         return response()->json(['data' => $data]);
@@ -99,66 +99,85 @@ class DriverDispatchController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => $e->getMessage(),
-                'code' => 'INSUFFICIENT_WALLET_BALANCE'
+                'code' => 'INSUFFICIENT_WALLET_BALANCE',
             ], 422);
         }
 
-        $ride = DB::transaction(function () use ($driver, $rideId) {
-            $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
+        try {
+            $ride = DB::transaction(function () use ($driver, $rideId) {
+                $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
 
-            if ($ride->status !== 'searching') {
-                throw new \RuntimeException('Ride is no longer available.');
-            }
+                if ($ride->status !== 'searching') {
+                    throw new RuntimeException('Ride is no longer available.');
+                }
 
-            $offer = DispatchOffer::where('ride_id', $ride->id)
-                ->where('driver_id', $driver->id)
-                ->where('status', 'pending')
-                ->first();
+                $offer = DispatchOffer::where('ride_id', $ride->id)
+                    ->where('driver_id', $driver->id)
+                    ->where('status', 'pending')
+                    ->lockForUpdate()
+                    ->first();
 
-            if (! $offer) {
-                throw new \RuntimeException('No active offer found for this ride.');
-            }
+                if (! $offer) {
+                    throw new RuntimeException('No active offer found for this ride.');
+                }
 
-            $offer->status = 'accepted';
-            $offer->responded_at = now();
-            $offer->save();
+                if ($offer->expires_at && $offer->expires_at->isPast()) {
+                    $offer->status = 'expired';
+                    $offer->responded_at = now();
+                    $offer->save();
+                    throw new RuntimeException('OFFER_EXPIRED');
+                }
 
-            // Expire/cancel other pending offers for this ride
-            DispatchOffer::where('ride_id', $ride->id)
-                ->where('id', '!=', $offer->id)
-                ->where('status', 'pending')
-                ->update(['status' => 'cancelled']);
+                $offer->status = 'accepted';
+                $offer->responded_at = now();
+                $offer->save();
 
-            // Update ride
-            $ride->driver_id = $driver->id;
-            $ride->driver_name = $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
-            $ride->driver_phone = $driver->phone;
-            $ride->driver_plate = $driver->plate_number;
-            $ride->status = 'accepted';
+                // Cancel any other pending offers for this ride.
+                DispatchOffer::where('ride_id', $ride->id)
+                    ->where('id', '!=', $offer->id)
+                    ->where('status', 'pending')
+                    ->update(['status' => 'cancelled']);
 
-            $timeline = $ride->timeline ?? [];
-            $timeline[] = [
-                'status' => 'accepted',
-                'timestamp' => now()->toIso8601String(),
-                'actor' => 'driver',
-                'driver_id' => $driver->id,
-            ];
-            $ride->timeline = $timeline;
-            $ride->save();
+                // Update ride
+                $ride->driver_id = $driver->id;
+                $ride->driver_name = $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
+                $ride->driver_phone = $driver->phone;
+                $ride->driver_plate = $driver->plate_number;
+                $ride->status = 'accepted';
 
-            // Update driver state
-            $driver->availability = 'busy';
-            $driver->connection_status = 'connected';
-            $driver->active_trip_id = $ride->id;
-            $driver->last_heartbeat_at = now();
-            $driver->last_seen_at = now();
-            $driver->offline_reason = null;
-            $driver->save();
+                $timeline = $ride->timeline ?? [];
+                $timeline[] = [
+                    'status' => 'accepted',
+                    'timestamp' => now()->toIso8601String(),
+                    'actor' => 'driver',
+                    'driver_id' => $driver->id,
+                ];
+                $ride->timeline = $timeline;
+                $ride->save();
 
-            return $ride;
-        });
+                // Update driver state
+                $driver->availability = 'busy';
+                $driver->connection_status = 'connected';
+                $driver->active_trip_id = $ride->id;
+                $driver->last_heartbeat_at = now();
+                $driver->last_seen_at = now();
+                $driver->offline_reason = null;
+                $driver->save();
 
-        // Publish events
+                return $ride;
+            });
+        } catch (RuntimeException $e) {
+            $code = $e->getMessage() === 'OFFER_EXPIRED' ? 'OFFER_EXPIRED' : 'NOT_AVAILABLE';
+            return response()->json([
+                'ok' => false,
+                'message' => $code === 'OFFER_EXPIRED'
+                    ? 'This offer has expired. The request has been passed to the next driver.'
+                    : $e->getMessage(),
+                'code' => $code,
+            ], 409);
+        }
+
+        // Publish events (best effort; the booking itself already committed).
         try {
             $prefix = $this->ably->prefix();
             $rideData = $ride->toApiArray();
@@ -184,6 +203,15 @@ class DriverDispatchController extends Controller
                 'driverId' => $driver->id,
                 'rideId' => $ride->id,
             ]);
+
+            $this->ably->publish($prefix . ':drivers', 'dispatch.accepted', [
+                'rideId' => $ride->id,
+                'reference' => $ride->reference,
+                'driverId' => $driver->id,
+                'driverName' => $ride->driver_name,
+                'driverPhone' => $driver->phone,
+                'driverPlate' => $driver->plate_number,
+            ]);
         } catch (Throwable $e) {
             report($e);
         }
@@ -197,26 +225,58 @@ class DriverDispatchController extends Controller
     public function rejectOffer(Request $request, string $rideId): JsonResponse
     {
         $driver = $this->getDriver($request);
-        $reason = $request->input('reason', 'driver_rejected');
+        $reason = (string) $request->input('reason', 'driver_rejected');
 
-        $offer = DispatchOffer::where('ride_id', $rideId)
-            ->where('driver_id', $driver->id)
-            ->where('status', 'pending')
-            ->first();
+        $ride = DB::transaction(function () use ($driver, $rideId, $reason) {
+            $ride = Ride::where('id', $rideId)->lockForUpdate()->first();
+            if (! $ride) {
+                return null;
+            }
 
-        if ($offer) {
-            $offer->status = 'rejected';
-            $offer->responded_at = now();
-            $offer->meta = ['reason' => $reason];
-            $offer->save();
-        }
+            $offer = DispatchOffer::where('ride_id', $ride->id)
+                ->where('driver_id', $driver->id)
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->first();
 
-        $ride = Ride::find($rideId);
+            if ($offer) {
+                $offer->status = 'rejected';
+                $offer->responded_at = now();
+                $offer->meta = ['reason' => $reason];
+                $offer->save();
+            }
+
+            return $ride;
+        });
+
+        $outcome = null;
         if ($ride && $ride->status === 'searching') {
-            // Offer to next candidate driver
-            $this->offerService->offerNext($ride);
+            // Cascade to the next nearest eligible driver (best effort).
+            try {
+                $outcome = $this->offerService->offerNext($ride);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
 
-        return response()->json(['ok' => true]);
+        // Tell the rejecting driver the offer is closed (Flutter onCancelled),
+        // and let the dashboard live-update its dispatch board.
+        try {
+            $prefix = $this->ably->prefix();
+            $this->ably->publish($prefix . ':driver:' . $driver->id, 'trip.cancelled', [
+                'rideId' => $rideId,
+                'reason' => $reason,
+            ]);
+            $this->ably->publish($prefix . ':drivers', 'dispatch.rejected', [
+                'rideId' => $rideId,
+                'driverId' => $driver->id,
+                'reason' => $reason,
+                'next' => $outcome,
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return response()->json(['ok' => true, 'dispatch' => $outcome]);
     }
 }

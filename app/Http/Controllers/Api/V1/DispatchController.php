@@ -205,10 +205,78 @@ class DispatchController extends Controller
             return $ride;
         });
 
-        // Ably publish post-commit
-        $this->offerService->offerNext($ride);
+        // Post-commit: offer to the nearest online driver. The booking is
+        // already committed, so a dispatch failure must never 500 the booking.
+        $isNew = (bool) ($ride->wasRecentlyCreated ?? false);
+        $outcome = ['status' => 'duplicate'];
+        if ($isNew) {
+            try {
+                $outcome = $this->offerService->offerNext($ride);
+            } catch (\Throwable $e) {
+                report($e);
+                $outcome = ['status' => 'dispatch_failed', 'rideId' => $ride->id];
+            }
+        }
 
-        return response()->json(['data' => $ride->toApiArray(), 'duplicate' => (isset($ride->wasRecentlyCreated) ? false : true)], 201);
+        return response()->json([
+            'data' => $ride->toApiArray(),
+            'duplicate' => ! $isNew,
+            'dispatch' => $outcome,
+        ], 201);
+    }
+
+    /**
+     * Live status for the Dispatch Center success card: ride state plus the
+     * current pending offer (which driver is being alerted and when it
+     * expires) or the accepted driver details.
+     */
+    public function rideStatus(Request $request, string $rideId): JsonResponse
+    {
+        $ride = Ride::where('id', $rideId)->first();
+        if (! $ride) {
+            $ride = Ride::where('reference', $rideId)->first();
+        }
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
+        }
+
+        $pendingOffer = \App\Models\DispatchOffer::where('ride_id', $ride->id)
+            ->where('status', 'pending')
+            ->where('expires_at', '>=', now())
+            ->with('driver:id,name,phone,plate_number')
+            ->orderByDesc('attempt')
+            ->first();
+
+        $data = [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'status' => $ride->status,
+            'driver' => null,
+            'currentOffer' => null,
+        ];
+
+        if ($ride->driver_id) {
+            $data['driver'] = [
+                'id' => $ride->driver_id,
+                'name' => $ride->driver_name,
+                'phone' => $ride->driver_phone,
+                'plate' => $ride->driver_plate,
+            ];
+        }
+
+        if ($pendingOffer) {
+            $data['currentOffer'] = [
+                'offerId' => $pendingOffer->id,
+                'driverId' => $pendingOffer->driver_id,
+                'driverName' => $pendingOffer->driver?->name,
+                'distanceToPickupKm' => (float) $pendingOffer->distance_km,
+                'expiresAt' => $pendingOffer->expires_at?->toIso8601String(),
+                'attempt' => (int) $pendingOffer->attempt,
+                'secondsRemaining' => max(0, (int) now()->diffInSeconds($pendingOffer->expires_at, false)),
+            ];
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     public function getStats(Request $request): JsonResponse

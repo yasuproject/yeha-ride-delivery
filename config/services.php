@@ -44,6 +44,12 @@ return [
         'stale_timeout_seconds' => (int) env('ABLY_STALE_TIMEOUT_SECONDS', 180),
     ],
 
+    'dispatch' => [
+        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 30),
+        'max_radius_km' => (float) env('DISPATCH_MAX_RADIUS_KM', 15.0),
+        'max_attempts' => (int) env('DISPATCH_MAX_ATTEMPTS', 5),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

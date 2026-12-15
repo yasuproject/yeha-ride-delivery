@@ -104,6 +104,12 @@ Route::prefix('v1')->group(function () {
         Route::get('wallet/recharges', [DriverWalletController::class, 'recharges']);
         Route::post('wallet/recharge', [DriverWalletController::class, 'recharge']);
         Route::get('wallet/settings', [DriverWalletController::class, 'settings']);
+
+        // Dispatch Center telephone bookings: nearby-driver offers pushed via
+        // Ably/FCM, polled here as a fallback. Token-authenticated driver app.
+        Route::get('dispatch/offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
+        Route::post('dispatch/offers/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'acceptOffer']);
+        Route::post('dispatch/offers/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'rejectOffer']);
     });
 
     // Same public place reads on the main API prefix so the driver app can use
@@ -176,6 +182,7 @@ Route::prefix('v1')->group(function () {
             Route::get('passengers/search', [\App\Http\Controllers\Api\V1\DispatchController::class, 'searchPassengers']);
             Route::post('quotes', [\App\Http\Controllers\Api\V1\DispatchController::class, 'estimateQuote']);
             Route::post('rides', [\App\Http\Controllers\Api\V1\DispatchController::class, 'storeRide']);
+            Route::get('rides/{ride}/status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'rideStatus']);
             Route::get('stats', [\App\Http\Controllers\Api\V1\DispatchController::class, 'getStats']);
             Route::get('offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
             Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);

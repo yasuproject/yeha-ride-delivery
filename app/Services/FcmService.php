@@ -283,6 +283,11 @@ class FcmService
         if (in_array($type, ['wallet_recharge', 'wallet_deposit_approved', 'wallet_deposit_rejected'], true)) {
             return 'yeha_wallet_approvals_v3';
         }
+        if ($type === 'trip_requested') {
+            // Dedicated high-importance channel so trip alerts interrupt when
+            // the app is backgrounded/killed, like ride-hailing offers.
+            return 'yeha_trip_requests_v1';
+        }
         // v2: new channel with explicit sound so existing installs get a proper alerting channel.
         return 'yeha_notifications_v2';
     }
@@ -298,6 +303,9 @@ class FcmService
         if ($approvedWallet || $type === 'admin_broadcast' || $type === '') {
             return 'notification';
         }
+        if ($type === 'trip_requested') {
+            return 'default';
+        }
         return 'default';
     }
 
@@ -309,6 +317,7 @@ class FcmService
             return 'wallet_recharge';
         }
         if ($type === 'admin_broadcast') return 'admin_broadcast';
+        if ($type === 'trip_requested') return 'trip_request';
         return 'yeha_update';
     }
 

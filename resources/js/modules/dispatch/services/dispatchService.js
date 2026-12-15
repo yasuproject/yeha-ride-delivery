@@ -24,4 +24,9 @@ export const dispatchService = {
     const response = await httpClient.get('/dispatch/stats');
     return response.data?.data || null;
   },
+
+  async getRideStatus(rideId) {
+    const response = await httpClient.get(`/dispatch/rides/${rideId}/status`);
+    return response.data?.data || null;
+  },
 };

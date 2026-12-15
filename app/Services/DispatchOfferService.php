@@ -4,80 +4,317 @@ namespace App\Services;
 
 use App\Models\DispatchOffer;
 use App\Models\Driver;
+use App\Models\DriverNotification;
 use App\Models\Ride;
-use App\Models\Company;
-use App\Services\AblyService;
-use App\Services\FareCalculator;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
+/**
+ * Nearby-driver dispatch for Dispatch Center bookings (and any ride that
+ * lands in `searching` status with a pickup location).
+ *
+ * Flow: booking created -> offerNext() picks the nearest eligible online
+ * driver (same company, fresh location, no active trip, no earlier offer,
+ * matching service type, wallet balance above the trip minimum, within the
+ * configured radius), persists a `pending` DispatchOffer, alerts the driver
+ * app on Ably `trip.requested` (prefixed per-driver channel) plus an FCM
+ * push fallback, and broadcasts `dispatch.offered` to the dashboard.
+ * Reject and expiry cascade to the next candidate via offerNext().
+ * expireStaleOffers() is the scheduler sweep that keeps the cascade moving
+ * even when the offered driver simply ignores the alert.
+ */
 class DispatchOfferService
 {
     protected AblyService $ably;
+    protected FcmService $fcm;
+    protected WalletService $walletService;
 
-    public function __construct(AblyService $ably)
+    public function __construct(AblyService $ably, FcmService $fcm, WalletService $walletService)
     {
         $this->ably = $ably;
+        $this->fcm = $fcm;
+        $this->walletService = $walletService;
     }
 
-    public function offerNext(Ride $ride): void
+    /**
+     * Offer the ride to the nearest eligible driver.
+     *
+     * @return array<string,mixed> dispatch outcome:
+     *   status: 'offered' | 'no_driver' | 'max_attempts' | 'not_searching'
+     *   plus driverId/driverName/distanceKm/expiresAt when offered.
+     */
+    public function offerNext(Ride $ride): array
     {
-        $attempt = DispatchOffer::where('ride_id', $ride->id)->max('attempt') ?? 0;
-        $attempt++;
+        if ($ride->status !== 'searching') {
+            return ['status' => 'not_searching', 'rideId' => $ride->id];
+        }
+
+        $maxAttempts = max(1, (int) config('services.dispatch.max_attempts', 5));
+        $exhausted = DispatchOffer::where('ride_id', $ride->id)->count() >= $maxAttempts;
+        if ($exhausted) {
+            return ['status' => 'max_attempts', 'rideId' => $ride->id, 'attempts' => $maxAttempts];
+        }
+
+        $candidate = $this->nearestDriver($ride);
+        if (! $candidate) {
+            return ['status' => 'no_driver', 'rideId' => $ride->id];
+        }
+
+        try {
+            $offerId = 'off_' . Str::lower(Str::random(12));
+            $expiry = now()->addSeconds((int) config('services.dispatch.offer_expiry_seconds', 30));
+            $distanceKm = round($candidate['distance'], 2);
+
+            $offer = DispatchOffer::create([
+                'id' => $offerId,
+                'ride_id' => $ride->id,
+                'driver_id' => $candidate['driver']->id,
+                'company_id' => $ride->company_id,
+                'status' => 'pending',
+                'attempt' => (int) (DispatchOffer::where('ride_id', $ride->id)->max('attempt') ?? 0) + 1,
+                'distance_km' => $distanceKm,
+                'expires_at' => $expiry,
+            ]);
+
+            $payload = $this->offerPayload($ride->fresh() ?? $ride, $offer, $distanceKm);
+
+            $prefix = $this->ably->prefix();
+            $this->ably->publish($prefix . ':driver:' . $candidate['driver']->id, 'trip.requested', $payload);
+            $this->notifyDriverOffer($candidate['driver'], $ride, $offer);
+
+            $this->ably->publish($prefix . ':drivers', 'dispatch.offered', [
+                'rideId' => $ride->id,
+                'reference' => $ride->reference,
+                'driverId' => $candidate['driver']->id,
+                'driverName' => $candidate['driver']->name,
+                'offerId' => $offer->id,
+                'attempt' => $offer->attempt,
+                'distanceToPickupKm' => $distanceKm,
+                'expiresAt' => $expiry->toIso8601String(),
+            ]);
+
+            return [
+                'status' => 'offered',
+                'rideId' => $ride->id,
+                'reference' => $ride->reference,
+                'offerId' => $offer->id,
+                'driverId' => $candidate['driver']->id,
+                'driverName' => $candidate['driver']->name,
+                'distanceToPickupKm' => $distanceKm,
+                'expiresAt' => $expiry->toIso8601String(),
+                'attempt' => $offer->attempt,
+            ];
+        } catch (Throwable $e) {
+            report($e);
+            throw $e;
+        }
+    }
+
+    /**
+     * Rich `trip.requested` payload shared by the Ably push and the HTTP
+     * polling fallback (GET /driver/dispatch/offers), so the Flutter app
+     * renders identical offer cards either way.
+     *
+     * @return array<string,mixed>
+     */
+    public function offerPayload(Ride $ride, DispatchOffer $offer, ?float $distanceKm = null): array
+    {
+        $payload = [
+            'rideId' => $ride->id,
+            'offerId' => $offer->id,
+            'ride' => $ride->toApiArray(),
+            'distanceToPickupKm' => $distanceKm !== null ? round($distanceKm, 2) : round((float) $offer->distance_km, 2),
+            'expiresAt' => $offer->expires_at?->toIso8601String(),
+            'fareAmount' => (float) $ride->fare_amount,
+            'driverEarnings' => (float) $ride->driver_earnings,
+            'paymentMethod' => $ride->payment_method,
+            'driveType' => $ride->drive_type ?? 'ride',
+            'reference' => $ride->reference,
+            'passengerName' => $ride->passenger_name,
+            'passengerPhone' => $ride->passenger_phone,
+            'pickup' => $ride->pickup,
+            'destination' => $ride->destination,
+        ];
+
+        if ($ride->passenger_id) {
+            try {
+                $passenger = $ride->passenger()->first();
+                if ($passenger) {
+                    $payload['passengerName'] = $passenger->name ?: $ride->passenger_name;
+                    $payload['passengerPhone'] = $passenger->phone ?: $ride->passenger_phone;
+                    $payload['passengerRating'] = isset($passenger->rating) ? (float) $passenger->rating : null;
+                }
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Expire pending offers past their deadline and cascade searching rides
+     * to the next driver. Safe to run every minute (scheduler) and lazily.
+     *
+     * @return array{expired:int, offered:int, exhausted:int}
+     */
+    public function expireStaleOffers(): array
+    {
+        $stats = ['expired' => 0, 'offered' => 0, 'exhausted' => 0];
+
+        $stale = DispatchOffer::where('status', 'pending')
+            ->where('expires_at', '<', now())
+            ->with('ride')
+            ->get();
+
+        foreach ($stale as $offer) {
+            try {
+                $offer->update(['status' => 'expired', 'responded_at' => now()]);
+                $stats['expired']++;
+
+                $prefix = $this->ably->prefix();
+                $this->ably->publish($prefix . ':driver:' . $offer->driver_id, 'trip.cancelled', [
+                    'rideId' => $offer->ride_id,
+                    'reason' => 'offer_expired',
+                ]);
+
+                $ride = $offer->ride;
+                if ($ride && $ride->status === 'searching') {
+                    $outcome = $this->offerNext($ride);
+                    if ($outcome['status'] === 'offered') {
+                        $stats['offered']++;
+                    } elseif ($outcome['status'] === 'max_attempts') {
+                        $stats['exhausted']++;
+                    }
+                }
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Nearest eligible driver for this ride, or null when nobody qualifies.
+     *
+     * @return array{driver: Driver, distance: float}|null
+     */
+    protected function nearestDriver(Ride $ride): ?array
+    {
+        $pickup = $ride->pickup;
+        if (! is_array($pickup) || ! isset($pickup['lat'], $pickup['lng'])) {
+            return null;
+        }
+
+        $staleSeconds = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
 
         $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)->pluck('driver_id')->toArray();
 
-        $eligibleDrivers = Driver::where('company_id', $ride->company_id)
+        $query = Driver::where('company_id', $ride->company_id)
             ->where('availability', 'online')
             ->whereNull('active_trip_id')
-            ->whereNotIn('id', $excludedDriverIds)
             ->whereNotNull('location')
-            ->where('last_location_at', '>=', now()->subSeconds(config('services.ably.stale_timeout_seconds', 180)))
-            ->get();
+            ->where('last_location_at', '>=', now()->subSeconds($staleSeconds))
+            ->when($excludedDriverIds, fn (Builder $q) => $q->whereNotIn('id', $excludedDriverIds));
 
-        $candidates = $eligibleDrivers->filter(function ($driver) use ($ride) {
-            $loc = $driver->location;
-            if (!isset($loc['lat'], $loc['lng'])) return false;
-            return true;
-        })->map(function ($driver) use ($ride) {
-            $dist = FareCalculator::straightLineKm(
-                $driver->location['lat'], $driver->location['lng'],
-                $ride->pickup['lat'], $ride->pickup['lng']
-            );
-            return ['driver' => $driver, 'distance' => $dist];
-        })->sortBy('distance')->take(5);
-
-        if ($candidates->isEmpty()) {
-            return;
+        $settings = $this->walletService->settingsFor($ride->company_id);
+        $minBalance = $settings->wallet_enabled ? (float) $settings->minimum_trip_wallet_balance : null;
+        if ($minBalance !== null) {
+            $query->where('wallet_balance', '>=', $minBalance);
         }
 
-        $candidate = $candidates->first();
-        $driver = $candidate['driver'];
+        $driveType = (string) ($ride->drive_type ?? 'ride');
+        $maxRadiusKm = (float) config('services.dispatch.max_radius_km', 15.0);
 
-        $offerId = 'off_' . Str::lower(Str::random(12));
-        $expiry = now()->addSeconds(30);
+        $eligible = $query->get()->filter(function (Driver $driver) use ($pickup, $driveType, $maxRadiusKm) {
+            $loc = $driver->location;
+            if (! is_array($loc) || ! isset($loc['lat'], $loc['lng'])) {
+                return false;
+            }
+            if ($driver->verification_status && $driver->verification_status !== 'approved') {
+                return false;
+            }
+            if (! $this->driverServes($driver, $driveType)) {
+                return false;
+            }
+            $dist = FareCalculator::straightLineKm(['lat' => (float) $loc['lat'], 'lng' => (float) $loc['lng']], $pickup);
+            return $maxRadiusKm <= 0 || $dist <= $maxRadiusKm;
+        });
 
-        DispatchOffer::create([
-            'id' => $offerId,
-            'ride_id' => $ride->id,
-            'driver_id' => $driver->id,
-            'company_id' => $ride->company_id,
-            'status' => 'pending',
-            'attempt' => $attempt,
-            'distance_km' => $candidate['distance'],
-            'expires_at' => $expiry,
-        ]);
+        if ($eligible->isEmpty()) {
+            return null;
+        }
 
-        $payload = [
-            'rideId' => $ride->id,
-            'ride' => $ride->toApiArray(),
-            'distanceToPickupKm' => round($candidate['distance'], 2),
-            'expiresAt' => $expiry->toIso8601String(),
-            'fareAmount' => $ride->fare_amount,
-            'paymentMethod' => $ride->payment_method,
-        ];
+        $scored = $eligible->map(function (Driver $driver) use ($pickup) {
+            $loc = $driver->location;
+            return [
+                'driver' => $driver,
+                'distance' => FareCalculator::straightLineKm(
+                    ['lat' => (float) $loc['lat'], 'lng' => (float) $loc['lng']],
+                    $pickup
+                ),
+            ];
+        })->sortBy('distance')->values();
 
-        $this->ably->publish('driver:' . $driver->id, 'trip.requested', $payload);
+        $first = $scored->first();
+        return $first ?: null;
+    }
+
+    /**
+     * Whether the driver offers the requested drive type. Empty service_types
+     * means "all services" (historical default in the app).
+     */
+    protected function driverServes(Driver $driver, string $driveType): bool
+    {
+        $types = is_array($driver->service_types) ? $driver->service_types : [];
+        if ($types === []) {
+            return true;
+        }
+        $normalized = array_map(function ($t) {
+            return $t === 'carWash' ? 'car_wash' : (string) $t;
+        }, $types);
+        return in_array($driveType, $normalized, true);
+    }
+
+    protected function notifyDriverOffer(Driver $driver, Ride $ride, DispatchOffer $offer): void
+    {
+        try {
+            DriverNotification::create([
+                'id' => 'ntf_' . Str::lower(Str::random(10)),
+                'driver_id' => $driver->id,
+                'company_id' => $driver->company_id,
+                'title' => 'New trip request',
+                'body' => trim(($ride->pickup['name'] ?? 'Pickup') . ' → ' . ($ride->destination['name'] ?? 'Destination')),
+                'category' => 'trip',
+                'type' => 'trip_requested',
+                'data' => [
+                    'rideId' => $ride->id,
+                    'offerId' => $offer->id,
+                    'reference' => $ride->reference,
+                    'distanceToPickupKm' => round((float) $offer->distance_km, 2),
+                    'expiresAt' => $offer->expires_at?->toIso8601String(),
+                ],
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        try {
+            $this->fcm->sendToOwner('driver', $driver->id, 'New trip request', 'A passenger is waiting nearby. Open the YEHA Driver app to accept.', [
+                'type' => 'trip_requested',
+                'rideId' => $ride->id,
+                'offerId' => $offer->id,
+                'reference' => $ride->reference ?? '',
+                'fareAmount' => (string) ($ride->fare_amount ?? ''),
+                'distanceToPickupKm' => (string) round((float) $offer->distance_km, 2),
+                'expiresAt' => $offer->expires_at?->toIso8601String() ?? '',
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 }
