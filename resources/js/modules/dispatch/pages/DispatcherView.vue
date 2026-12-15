@@ -21,12 +21,12 @@ const toastStore = useToastStore();
 const drivers = ref([]);
 const rides = ref([]);
 const passengerLookup = ref(null);
-const passengerSearch = ref('');
+const passengerPhoneLocal = ref(''); // digits after +251
 const lookupLoading = ref(false);
 const selectedPassenger = ref(null);
-const newPassengerFirstName = ref('');
-const newPassengerLastName = ref('');
-const newPassengerPhone = ref('');
+const passengerFirstName = ref('');
+const passengerLastName = ref('');
+const passengerNameLocked = ref(false);
 const bookingNotes = ref('');
 
 const pickupQuery = ref('');
@@ -48,6 +48,7 @@ const pickMode = ref('pickup'); // pickup | destination
 
 const fareQuote = ref({ fareAmount: 0, distanceKm: 0, durationMin: 0, currency: 'ETB' });
 const quoting = ref(false);
+const isValidEthiopianPhone = computed(() => /^\+251[97]\d{8}$/.test(fullPhone()));
 
 function toPoint(place) {
   return {
@@ -166,63 +167,83 @@ async function loadDispatchData() {
   }
 }
 
+function fullPhone() {
+  const d = (passengerPhoneLocal.value || '').replace(/\D/g, '');
+  return d.length ? `+251${d}` : '';
+}
+function onPhoneInput(e) {
+  let v = (e?.target?.value || passengerPhoneLocal.value || '').replace(/\D/g, '');
+  if (v.length > 9) v = v.slice(0, 9);
+  if (v.length === 1 && v !== '7' && v !== '9') v = '';
+  passengerPhoneLocal.value = v;
+  selectedPassenger.value = null;
+  passengerLookup.value = null;
+  passengerFirstName.value = '';
+  passengerLastName.value = '';
+  passengerNameLocked.value = false;
+}
 async function lookupPassenger() {
-  if (!passengerSearch.value.trim()) return;
+  const phone = fullPhone();
+  if (!/^\\+251[97]\\d{8}$/.test(phone)) {
+    toastStore.push({ title: 'Invalid phone', description: 'Enter 9 digits starting with 9 or 7 (e.g. 9XXXXXXXX).', variant: 'error' });
+    return;
+  }
   lookupLoading.value = true;
   try {
-    const { data } = await httpClient.get('/dispatch/passengers/lookup', { params: { phone: passengerSearch.value.trim() } });
+    const { data } = await httpClient.get('/dispatch/passengers/lookup', { params: { phone } });
     passengerLookup.value = data;
     if (data.exists && data.data) {
       selectedPassenger.value = data.data;
-      toastStore.push({ title: data.data.name, description: 'Passenger found', variant: 'success' });
+      const name = (data.data.name || '').trim();
+      const parts = name.split(/\s+/).filter(Boolean);
+      passengerFirstName.value = parts[0] || name;
+      passengerLastName.value = parts.slice(1).join(' ');
+      passengerNameLocked.value = true;
+      toastStore.push({ title: data.data.name || 'Passenger found', description: 'Passenger found', variant: 'success' });
     } else {
       selectedPassenger.value = null;
-      newPassengerPhone.value = data.phone || passengerSearch.value.trim();
-      toastStore.push({ title: 'Not found', description: 'Register this passenger before booking.', variant: 'warning' });
+      passengerFirstName.value = '';
+      passengerLastName.value = '';
+      passengerNameLocked.value = false;
+      toastStore.push({ title: 'Not found', description: 'Enter first and last name, then create booking.', variant: 'warning' });
     }
   } catch (e) {
     toastStore.push({ title: 'Lookup failed', description: e?.response?.data?.message || e?.message || 'Could not lookup passenger.', variant: 'error' });
   } finally { lookupLoading.value = false; }
 }
 
-async function handleQuickRegisterPassenger() {
-  if (!newPassengerFirstName.value.trim() || !newPassengerLastName.value.trim() || !newPassengerPhone.value.trim()) {
-    toastStore.push({ title: 'Missing fields', description: 'First name, last name and phone are required.', variant: 'error' });
-    return;
-  }
-  try {
-    const { data } = await httpClient.post('/dispatch/passengers', {
-      firstName: newPassengerFirstName.value.trim(),
-      lastName: newPassengerLastName.value.trim(),
-      phone: newPassengerPhone.value.trim(),
-    });
-    selectedPassenger.value = data.data;
-    passengerSearch.value = data.data.phone || newPassengerPhone.value;
-    toastStore.push({ title: data.data.name, description: data.duplicate ? 'Existing passenger selected' : 'Passenger registered', variant: 'success' });
-  } catch (e) {
-    toastStore.push({ title: 'Registration failed', description: e?.response?.data?.message || e?.message || 'Could not save passenger.', variant: 'error' });
-  }
+async function ensurePassengerForBooking() {
+  const phone = fullPhone();
+  if (!/^\\+251[97]\\d{8}$/.test(phone)) throw new Error('Enter a valid Ethiopian phone (+251 and 9 digits starting with 9 or 7).');
+  if (selectedPassenger.value) return selectedPassenger.value;
+  if (!passengerFirstName.value.trim() || !passengerLastName.value.trim()) throw new Error('First and last name are required for new passengers.');
+  const { data } = await httpClient.post('/dispatch/passengers', {
+    firstName: passengerFirstName.value.trim(),
+    lastName: passengerLastName.value.trim(),
+    phone,
+  });
+  selectedPassenger.value = data.data;
+  passengerNameLocked.value = true;
+  return data.data;
 }
 
+
 async function handleCreateBooking() {
-  if (!selectedPassenger.value) {
-    toastStore.push({ title: 'Select passenger', description: 'Lookup or register a passenger first.', variant: 'error' });
-    return;
-  }
-  if (!pickup.value?.lat || !destination.value?.lat) {
-    toastStore.push({ title: 'Missing location', description: 'Select pickup and destination from places.', variant: 'error' });
-    return;
-  }
-  creating.value = true;
   try {
+    const passenger = await ensurePassengerForBooking();
+    if (!pickup.value?.lat || !destination.value?.lat) {
+      toastStore.push({ title: 'Missing location', description: 'Select pickup and destination from places.', variant: 'error' });
+      return;
+    }
+    creating.value = true;
     const chosenDriver = drivers.value.find((d) => d.id === selectedDriverId.value && d.availability === 'online');
     const payload = {
-      passengerId: selectedPassenger.value.id,
-      passengerName: selectedPassenger.value.name,
-      passengerPhone: selectedPassenger.value.phone,
+      passengerId: passenger.id,
+      passengerName: passenger.name || `${passengerFirstName.value} ${passengerLastName.value}`.trim(),
+      passengerPhone: passenger.phone || fullPhone(),
       pickup: { name: pickup.value.name || pickup.value.address, lat: pickup.value.lat, lng: pickup.value.lng, placeId: pickup.value.placeId || null },
       destination: { name: destination.value.name || destination.value.address, lat: destination.value.lat, lng: destination.value.lng, placeId: destination.value.placeId || null },
-      paymentMethod: paymentMethod.value,
+      paymentMethod: 'cash',
       source: 'dispatcher',
       notes: bookingNotes.value.trim() || null,
       actorName: `${authStore.user?.name || 'Dispatcher'} (Dispatcher)`,
@@ -284,41 +305,45 @@ async function handleEditBooking(ride) {
     return;
   }
   try {
+    const passenger = selectedPassenger.value || { id: ride.passengerId || '', name: ride.passengerName, phone: ride.passengerPhone };
+    const phone = passenger.phone || fullPhone();
+    const name = passenger.name || `${passengerFirstName.value} ${passengerLastName.value}`.trim();
     const { data } = await httpClient.patch(`/dispatch/bookings/${ride.id}`, {
-      passengerName: selectedPassenger.value?.name || ride.passengerName,
-      passengerPhone: selectedPassenger.value?.phone || ride.passengerPhone,
+      passengerName: name,
+      passengerPhone: phone,
       pickup: { name: pickup.value.name || pickup.value.address, lat: pickup.value.lat, lng: pickup.value.lng, placeId: pickup.value.placeId || null },
       destination: { name: destination.value.name || destination.value.address, lat: destination.value.lat, lng: destination.value.lng, placeId: destination.value.placeId || null },
-      paymentMethod: paymentMethod.value,
+      paymentMethod: 'cash',
       notes: bookingNotes.value.trim() || 'Booking edited',
     });
     const updated = data.data || data;
     const idx = rides.value.findIndex((r) => r.id === updated.id);
     if (idx !== -1) rides.value[idx] = updated;
     editingBookingId.value = null;
-    toastStore.push({ title: updated.reference, description: 'Booking updated and search restarted', variant: 'success' });
+    toastStore.push({ title: updated.reference, description: 'Booking updated', variant: 'success' });
   } catch (e) {
-    toastStore.push({ title: 'Edit failed', description: e?.message || 'Could not update booking.', variant: 'error' });
+    toastStore.push({ title: 'Edit failed', description: e?.message || e?.response?.data?.message || 'Could not update booking.', variant: 'error' });
   }
+}
 
-  function startEditBooking(ride) {
-    editingBookingId.value = ride.id;
-    selectedBookingId.value = ride.id;
-    selectedPassenger.value = {
-      id: ride.passengerId,
-      name: ride.passengerName,
-      phone: ride.passengerPhone,
-    };
-    passengerSearch.value = ride.passengerPhone || '';
-    pickup.value = ride.pickup || pickup.value;
-    pickupQuery.value = ride.pickup?.name || ride.pickup?.address || '';
-    destination.value = ride.destination || destination.value;
-    destinationQuery.value = ride.destination?.name || ride.destination?.address || '';
-    paymentMethod.value = ride.paymentMethod || 'cash';
-    bookingNotes.value = '';
-    void quoteFare();
-    toastStore.push({ title: 'Editing booking', description: 'Update the form, then save changes.', variant: 'info' });
-  }
+function startEditBooking(ride) {
+  editingBookingId.value = ride.id;
+  selectedBookingId.value = ride.id;
+  const phone = (ride.passengerPhone || '').replace(/^\+251/, '');
+  passengerPhoneLocal.value = phone.replace(/\D/g, '').slice(0, 9);
+  selectedPassenger.value = { id: ride.passengerId || '', name: ride.passengerName || '', phone: ride.passengerPhone || '' };
+  const name = (ride.passengerName || '').trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  passengerFirstName.value = parts[0] || name;
+  passengerLastName.value = parts.slice(1).join(' ');
+  passengerNameLocked.value = !!ride.passengerId;
+  pickup.value = ride.pickup || pickup.value;
+  pickupQuery.value = ride.pickup?.name || ride.pickup?.address || '';
+  destination.value = ride.destination || destination.value;
+  destinationQuery.value = ride.destination?.name || ride.destination?.address || '';
+  bookingNotes.value = '';
+  void quoteFare();
+  toastStore.push({ title: 'Editing booking', description: 'Update the form, then save changes.', variant: 'info' });
 }
 
 let unbindRealtime = [];
@@ -374,36 +399,35 @@ watch(() => tenantStore.activeCompanyId, () => {
     <div class="grid gap-4 xl:grid-cols-12 xl:items-start">
       <div class="space-y-4 xl:col-span-4">
         <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-          <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">{{ t('dispatch.newBooking') }}</h2>
+                    <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Create Ride Booking</h2>
 
           <div class="mt-3 space-y-2">
-            <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">{{ t('dispatch.passengerLookup') }}</label>
-            <div class="flex gap-2">
-              <div class="relative flex-1">
-                <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-700 dark:text-neutral-300" />
-                <input v-model="passengerSearch" type="text" placeholder="Phone number (09... / +251...)" class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2 pl-9 pr-3 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" @keyup.enter="lookupPassenger" />
-              </div>
+            <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">Passenger phone number (Ethiopia)</label>
+            <div class="flex gap-2 items-stretch">
+              <span class="inline-flex items-center rounded-lg border border-neutral-300 bg-neutral-100 px-3 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">+251</span>
+              <input :value="passengerPhoneLocal" @input="onPhoneInput" inputmode="numeric" maxlength="9" placeholder="9XXXXXXXX (no leading 0)" class="flex-1 rounded-lg border border-neutral-300 bg-neutral-50 py-2 px-3 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" @keyup.enter="lookupPassenger" />
               <button type="button" @click="lookupPassenger" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white" :disabled="lookupLoading">{{ lookupLoading ? '...' : 'Lookup' }}</button>
             </div>
-            <div v-if="selectedPassenger" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs dark:border-emerald-900 dark:bg-emerald-950/30">
-              <div class="font-bold text-emerald-900 dark:text-emerald-200">{{ selectedPassenger.name }}</div>
-              <div class="text-emerald-800 dark:text-emerald-300">{{ selectedPassenger.phone }} <span v-if="selectedPassenger.totalRides"> · {{ selectedPassenger.totalRides }} rides</span></div>
-            </div>
+            <p class="text-[11px] text-neutral-500">Only numbers starting with 9 or 7 (9 digits). Do not enter a leading 0.</p>
           </div>
 
-          <details class="mt-3 rounded-lg border border-neutral-200 p-2.5 text-xs dark:border-neutral-800" :open="!selectedPassenger">
-            <summary class="flex cursor-pointer items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300"><UserPlus class="h-3.5 w-3.5" /><span>{{ t('callCenter.registerPassenger') }}</span></summary>
-            <div class="mt-2.5 grid grid-cols-2 gap-2">
-              <input v-model="newPassengerFirstName" type="text" placeholder="First name" class="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs dark:border-neutral-700 dark:bg-neutral-950" />
-              <input v-model="newPassengerLastName" type="text" placeholder="Last name" class="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs dark:border-neutral-700 dark:bg-neutral-950" />
-              <input v-model="newPassengerPhone" type="tel" placeholder="Phone (+251...)" class="col-span-2 rounded border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs dark:border-neutral-700 dark:bg-neutral-950" />
-              <button type="button" @click="handleQuickRegisterPassenger" class="col-span-2 rounded bg-neutral-900 py-1.5 text-xs font-semibold text-amber-400 dark:bg-amber-400 dark:text-neutral-950">{{ t('app.create') }}</button>
+          <div class="mt-3 grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">First name</label>
+              <input v-model="passengerFirstName" type="text" :readonly="passengerNameLocked" :class="passengerNameLocked ? 'bg-neutral-200 dark:bg-neutral-800' : 'bg-neutral-50 dark:bg-neutral-950'" placeholder="First name" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:text-white" />
             </div>
-          </details>
+            <div>
+              <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">Last name</label>
+              <input v-model="passengerLastName" type="text" :readonly="passengerNameLocked" :class="passengerNameLocked ? 'bg-neutral-200 dark:bg-neutral-800' : 'bg-neutral-50 dark:bg-neutral-950'" placeholder="Last name" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:text-white" />
+            </div>
+          </div>
+          <div v-if="selectedPassenger" class="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs dark:border-emerald-900 dark:bg-emerald-950/30">
+            <div class="font-bold text-emerald-900 dark:text-emerald-200">{{ selectedPassenger.name }}</div>
+            <div class="text-emerald-800 dark:text-emerald-300">{{ selectedPassenger.phone }} <span v-if="selectedPassenger.totalRides"> - {{ selectedPassenger.totalRides }} rides</span></div>
+          </div>
+          <div v-else-if="isValidEthiopianPhone" class="mt-2 text-[11px] text-amber-700 dark:text-amber-300">Passenger not found. Enter first and last name; they will be saved when you create the booking.</div>
 
-          <div class="mt-3 space-y-2.5">
-            <div class="relative">
-              <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">{{ t('dispatch.pickupLocation') }}</label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">{{ t('dispatch.pickupLocation') }}</label>
               <input v-model="pickupQuery" type="text" :placeholder="pickup.address || 'Search pickup place'" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
               <div v-if="pickupResults.length" class="absolute z-20 mt-1 max-h-44 w-full overflow-auto rounded-lg border border-neutral-200 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
                 <button v-for="p in pickupResults" :key="p.id" type="button" @click="choosePickup(p)" class="block w-full px-3 py-2 text-left text-xs hover:bg-neutral-50 dark:hover:bg-neutral-800">
@@ -424,15 +448,7 @@ watch(() => tenantStore.activeCompanyId, () => {
               </div>
               <div class="mt-1 text-[11px] text-neutral-500"><MapPin class="mr-1 inline h-3 w-3" />{{ destination.name }} ({{ destination.lat?.toFixed?.(5) }}, {{ destination.lng?.toFixed?.(5) }})</div>
             </div>
-            <div>
-              <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">{{ t('rides.paymentMethod') }}</label>
-              <select v-model="paymentMethod" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-                <option value="cash">Cash</option>
-                <option value="telebirr">Telebirr</option>
-                <option value="cbe_birr">CBE Birr</option>
-                <option value="wallet">Wallet</option>
-              </select>
-            </div>
+
             <div>
               <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">Dispatcher notes</label>
               <textarea v-model="bookingNotes" rows="2" placeholder="Landmark, passenger instructions..." class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"></textarea>
@@ -506,7 +522,6 @@ watch(() => tenantStore.activeCompanyId, () => {
           </div>
         </div>
       </div>
-    </div>
 
     <div class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
       <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Live dispatch board</h3>
@@ -524,5 +539,4 @@ watch(() => tenantStore.activeCompanyId, () => {
         </div>
       </div>
     </div>
-  </div>
 </template>
