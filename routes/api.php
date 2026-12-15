@@ -170,6 +170,17 @@ Route::prefix('v1')->group(function () {
         // Fare management. Only authenticated staff can change pricing.
         Route::patch('fares/{category}', [FareController::class, 'update']);
 
+        // Dispatch Center
+        Route::prefix('dispatch')->group(function () {
+            Route::get('passengers/search', [\App\Http\Controllers\Api\V1\DispatchController::class, 'searchPassengers']);
+            Route::post('quotes', [\App\Http\Controllers\Api\V1\DispatchController::class, 'estimateQuote']);
+            Route::post('rides', [\App\Http\Controllers\Api\V1\DispatchController::class, 'storeRide']);
+            Route::get('stats', [\App\Http\Controllers\Api\V1\DispatchController::class, 'getStats']);
+            Route::get('offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
+            Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);
+            Route::post('rides/{ride}/cancel', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'cancel']);
+        });
+
         // Wallet management (admin)
         Route::get('admin/wallet/overview', [AdminWalletController::class, 'overview']);
         Route::get('admin/wallet/recharges', [AdminWalletController::class, 'recharges']);

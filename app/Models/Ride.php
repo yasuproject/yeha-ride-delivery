@@ -46,6 +46,7 @@ class Ride extends Model
         'actual_duration_sec',
         'final_breakdown',
         'timeline',
+        'notes',
     ];
 
     protected $casts = [

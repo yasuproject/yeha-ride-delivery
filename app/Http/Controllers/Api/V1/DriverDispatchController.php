@@ -1,0 +1,222 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\DispatchOffer;
+use App\Models\Driver;
+use App\Models\Ride;
+use App\Services\AblyService;
+use App\Services\DispatchOfferService;
+use App\Services\WalletService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+class DriverDispatchController extends Controller
+{
+    protected AblyService $ably;
+    protected WalletService $walletService;
+    protected DispatchOfferService $offerService;
+
+    public function __construct(
+        AblyService $ably,
+        WalletService $walletService,
+        DispatchOfferService $offerService
+    ) {
+        $this->ably = $ably;
+        $this->walletService = $walletService;
+        $this->offerService = $offerService;
+    }
+
+    protected function getDriver(Request $request): Driver
+    {
+        $driver = $request->attributes->get('driver');
+        if (! $driver instanceof Driver) {
+            abort(401, 'Unauthenticated driver token.');
+        }
+        return $driver;
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        return $this->getOffers($request);
+    }
+
+    public function assign(Request $request, string $rideId): JsonResponse
+    {
+        return $this->acceptOffer($request, $rideId);
+    }
+
+    public function cancel(Request $request, string $rideId): JsonResponse
+    {
+        return $this->rejectOffer($request, $rideId);
+    }
+
+    public function getOffers(Request $request): JsonResponse
+    {
+        $driver = $this->getDriver($request);
+
+        // Auto-expire stale offers
+        DispatchOffer::where('driver_id', $driver->id)
+            ->where('status', 'pending')
+            ->where('expires_at', '<', now())
+            ->update(['status' => 'expired']);
+
+        $offers = DispatchOffer::with('ride')
+            ->where('driver_id', $driver->id)
+            ->where('status', 'pending')
+            ->where('expires_at', '>=', now())
+            ->get();
+
+        $data = $offers->map(function (DispatchOffer $offer) {
+            $ride = $offer->ride;
+            if (! $ride || $ride->status !== 'searching') {
+                return null;
+            }
+            return [
+                'id' => $ride->id,
+                'rideId' => $ride->id,
+                'ride' => $ride->toApiArray(),
+                'distanceToPickupKm' => (float) $offer->distance_km,
+                'expiresAt' => $offer->expires_at?->toIso8601String(),
+                'fareAmount' => (float) $ride->fare_amount,
+                'paymentMethod' => $ride->payment_method,
+            ];
+        })->filter()->values();
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function acceptOffer(Request $request, string $rideId): JsonResponse
+    {
+        $driver = $this->getDriver($request);
+
+        try {
+            $this->walletService->assertCanStartTrip($driver);
+        } catch (Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+                'code' => 'INSUFFICIENT_WALLET_BALANCE'
+            ], 422);
+        }
+
+        $ride = DB::transaction(function () use ($driver, $rideId) {
+            $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
+
+            if ($ride->status !== 'searching') {
+                throw new \RuntimeException('Ride is no longer available.');
+            }
+
+            $offer = DispatchOffer::where('ride_id', $ride->id)
+                ->where('driver_id', $driver->id)
+                ->where('status', 'pending')
+                ->first();
+
+            if (! $offer) {
+                throw new \RuntimeException('No active offer found for this ride.');
+            }
+
+            $offer->status = 'accepted';
+            $offer->responded_at = now();
+            $offer->save();
+
+            // Expire/cancel other pending offers for this ride
+            DispatchOffer::where('ride_id', $ride->id)
+                ->where('id', '!=', $offer->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            // Update ride
+            $ride->driver_id = $driver->id;
+            $ride->driver_name = $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
+            $ride->driver_phone = $driver->phone;
+            $ride->driver_plate = $driver->plate_number;
+            $ride->status = 'accepted';
+
+            $timeline = $ride->timeline ?? [];
+            $timeline[] = [
+                'status' => 'accepted',
+                'timestamp' => now()->toIso8601String(),
+                'actor' => 'driver',
+                'driver_id' => $driver->id,
+            ];
+            $ride->timeline = $timeline;
+            $ride->save();
+
+            // Update driver state
+            $driver->availability = 'busy';
+            $driver->connection_status = 'connected';
+            $driver->active_trip_id = $ride->id;
+            $driver->last_heartbeat_at = now();
+            $driver->last_seen_at = now();
+            $driver->offline_reason = null;
+            $driver->save();
+
+            return $ride;
+        });
+
+        // Publish events
+        try {
+            $prefix = $this->ably->prefix();
+            $rideData = $ride->toApiArray();
+
+            $this->ably->publish($prefix . ':driver:' . $driver->id, 'trip.assigned', [
+                'rideId' => $ride->id,
+                'ride' => $rideData,
+            ]);
+
+            $this->ably->publish($prefix . ':drivers', 'availability.changed', [
+                'driverId' => $driver->id,
+                'name' => $driver->name,
+                'phone' => $driver->phone,
+                'availability' => 'on_trip',
+                'connectionStatus' => 'connected',
+                'isOnline' => true,
+                'onTrip' => true,
+                'activeTripId' => $ride->id,
+                'lastSeenAt' => now()->toIso8601String(),
+            ]);
+
+            $this->ably->publish($prefix . ':drivers', 'trip.started', [
+                'driverId' => $driver->id,
+                'rideId' => $ride->id,
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'ride' => $ride->toApiArray(),
+        ]);
+    }
+
+    public function rejectOffer(Request $request, string $rideId): JsonResponse
+    {
+        $driver = $this->getDriver($request);
+        $reason = $request->input('reason', 'driver_rejected');
+
+        $offer = DispatchOffer::where('ride_id', $rideId)
+            ->where('driver_id', $driver->id)
+            ->where('status', 'pending')
+            ->first();
+
+        if ($offer) {
+            $offer->status = 'rejected';
+            $offer->responded_at = now();
+            $offer->meta = ['reason' => $reason];
+            $offer->save();
+        }
+
+        $ride = Ride::find($rideId);
+        if ($ride && $ride->status === 'searching') {
+            // Offer to next candidate driver
+            $this->offerService->offerNext($ride);
+        }
+
+        return response()->json(['ok' => true]);
+    }
+}
