@@ -266,7 +266,8 @@ class FcmService
     /** @param array<string,mixed> $data */
     private function channelFor(array $data): string
     {
-        return ($data['type'] ?? '') === 'wallet_recharge'
+        $type = (string) ($data['type'] ?? '');
+        return in_array($type, ['wallet_recharge', 'wallet_deposit_approved'], true)
             ? 'yeha_wallet_approvals_v3'
             : 'yeha_notifications';
     }
@@ -274,16 +275,17 @@ class FcmService
     /** @param array<string,mixed> $data */
     private function soundFor(array $data): string
     {
-        return ($data['type'] ?? '') === 'wallet_recharge' &&
-            ($data['status'] ?? '') === 'APPROVED'
-            ? 'notification'
-            : 'default';
+        $type = (string) ($data['type'] ?? '');
+        $approvedWallet = $type === 'wallet_deposit_approved'
+            || ($type === 'wallet_recharge' && ($data['status'] ?? '') === 'APPROVED');
+        return $approvedWallet ? 'notification' : 'default';
     }
 
     /** @param array<string,mixed> $data */
     private function notificationTag(array $data): string
     {
-        return ($data['type'] ?? '') === 'wallet_recharge'
+        $type = (string) ($data['type'] ?? '');
+        return in_array($type, ['wallet_recharge', 'wallet_deposit_approved'], true)
             ? 'wallet_recharge'
             : 'yeha_update';
     }
