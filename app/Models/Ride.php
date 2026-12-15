@@ -39,6 +39,7 @@ class Ride extends Model
         'payment_status',
         'status',
         'source',
+        'drive_type',
         'scheduled_for',
         'started_at',
         'completed_at',

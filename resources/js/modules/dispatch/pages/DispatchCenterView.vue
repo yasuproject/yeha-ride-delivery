@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { Search, User, Phone, MapPin, Navigation, Calculator, CheckCircle2, AlertCircle, Loader2, X, Clock } from 'lucide-vue-next';
+import { Search, User, Phone, MapPin, Navigation, Calculator, CheckCircle2, AlertCircle, Loader2, X, Clock, Package, Droplets } from 'lucide-vue-next';
 import { dispatchService } from '../services/dispatchService';
 import { placeService } from '@/modules/places/services/placeService';
 import LeafletMap from '@/components/maps/LeafletMap.vue';
@@ -75,8 +75,15 @@ const quoteLoading = ref(false);
 const quoteResult = ref(null); // { route: {distanceKm, durationMin, source, approximate}, fare: {...} }
 const fareCategories = ref([]);
 const selectedCategory = ref('ride_standard');
+const driveType = ref('ride');
 const paymentMethod = ref('cash');
 const notes = ref('');
+
+const driveTypes = [
+  { value: 'ride', label: 'Ride', icon: 'Navigation', description: 'Passenger transport' },
+  { value: 'delivery', label: 'Delivery', icon: 'Package', description: 'Package delivery' },
+  { value: 'car_wash', label: 'Car Wash', icon: 'Droplets', description: 'Vehicle cleaning service' },
+];
 
 // --- Booking State ---
 const bookingLoading = ref(false);
@@ -277,6 +284,7 @@ const submitBooking = async () => {
         lng: destinationPlace.value.lng,
       },
       category: selectedCategory.value,
+      driveType: driveType.value,
       paymentMethod: paymentMethod.value,
       notes: notes.value || null,
     };
@@ -302,6 +310,7 @@ const resetForm = () => {
   pickupPlace.value = null;
   destinationPlace.value = null;
   quoteResult.value = null;
+  driveType.value = 'ride';
   notes.value = '';
   bookingSuccess.value = null;
 };
@@ -475,16 +484,26 @@ onMounted(() => {
 
             <p class="text-[11px] text-neutral-400">Or click on the map to drop a pin (choose "Pin: Pickup" / "Pin: Drop-off" above).</p>
 
-            <!-- Category & Payment -->
-            <div class="hidden">
-              <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Vehicle Category</label>
-              <select v-model="selectedCategory" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
-                <option value="ride_standard">Standard (Bajaj/Car)</option>
-              </select>
-              <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Payment</label>
-              <select v-model="paymentMethod" class="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2.5 text-sm outline-none text-neutral-900 dark:text-white">
-                <option value="cash">Cash</option>
-              </select>
+            <!-- Drive Type -->
+            <div>
+              <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">Drive Type</label>
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="type in driveTypes"
+                  :key="type.value"
+                  @click="driveType = type.value"
+                  :class="[
+                    'flex flex-col items-center gap-1.5 px-3 py-3 rounded-xl border-2 transition-all',
+                    driveType === type.value
+                      ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
+                      : 'border-neutral-200 dark:border-neutral-700 hover:border-emerald-300 dark:hover:border-emerald-700'
+                  ]"
+                >
+                  <component :is="type.icon" :class="[driveType === type.value ? 'text-emerald-500' : 'text-neutral-400', 'h-5 w-5']" />
+                  <span class="text-sm font-semibold" :class="driveType === type.value ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-700 dark:text-neutral-300'">{{ type.label }}</span>
+                  <span class="text-[10px] text-neutral-500">{{ type.description }}</span>
+                </button>
+              </div>
             </div>
 
             <div>

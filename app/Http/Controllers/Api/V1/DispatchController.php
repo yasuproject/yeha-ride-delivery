@@ -119,6 +119,7 @@ class DispatchController extends Controller
             'destination.lat' => ['required', 'numeric'],
             'destination.lng' => ['required', 'numeric'],
             'category' => ['nullable', 'string'],
+            'driveType' => ['nullable', 'in:ride,delivery,car_wash'],
             'paymentMethod' => ['required', 'in:cash,wallet,card'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
@@ -194,6 +195,7 @@ class DispatchController extends Controller
                 'payment_method' => $data['paymentMethod'],
                 'status' => 'searching',
                 'source' => 'dispatch',
+                'drive_type' => $data['driveType'] ?? 'ride',
                 'notes' => $data['notes'] ?? null,
                 'timeline' => [
                     ['status' => 'searching', 'timestamp' => now()->toIso8601String(), 'actor' => 'dispatcher']
