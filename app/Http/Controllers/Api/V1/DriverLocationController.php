@@ -29,12 +29,21 @@ class DriverLocationController extends Controller
         ]);
 
         $status = strtolower((string) $driver->availability);
-        if (! in_array($status, ['online', 'busy'], true) && $driver->active_trip_id) {
-            $status = 'busy';
+        $onTrip = \App\Models\Ride::query()
+            ->where('driver_id', $driver->id)
+            ->whereIn('status', ['accepted', 'in_progress'])
+            ->exists();
+        if ($onTrip || $status === 'busy' || $driver->active_trip_id) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'ON_TRIP',
+                'message' => 'Location sharing is paused while a trip is active.',
+            ], 422);
         }
         if ($status === 'offline') {
             return response()->json([
                 'ok' => false,
+                'code' => 'OFFLINE',
                 'message' => 'Driver is offline. Enable online status to report location.',
             ], 422);
         }

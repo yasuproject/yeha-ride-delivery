@@ -171,30 +171,31 @@ class DriverAvailabilityController extends Controller
             'connectionStatus' => ['nullable', 'string', 'max:30'],
         ]);
 
-        $payload = DB::transaction(function () use ($driver, $data, $ably) {
+        $result = DB::transaction(function () use ($driver, $data, $ably) {
             $driver = Driver::where('id', $driver->id)->lockForUpdate()->firstOrFail();
             $activeTrip = $this->activeTrip($driver->id);
             $driver = $this->freshenLocked($driver, $activeTrip);
 
-            // Never resurrect an explicitly/offline-timed-out driver via heartbeat alone.
-            // Reconnect after auto-offline requires explicit online action.
             $wasOffline = ($driver->availability === 'offline');
+            $wasTimedOut = $wasOffline && $driver->offline_reason === 'heartbeat_timeout';
+            $previousAvailability = $driver->availability;
 
             $this->applyLocation($driver, $data);
             $driver->last_heartbeat_at = now();
             $driver->last_seen_at = now();
 
             if ($activeTrip) {
+                // On-trip is authoritative: connection loss never ends the trip.
                 $driver->availability = 'busy';
                 $driver->connection_status = 'connected';
                 $driver->active_trip_id = $activeTrip->id;
                 $driver->offline_reason = null;
-            } elseif ($wasOffline) {
-                // Keep offline, but record heartbeat as seen (do not make available).
+            } elseif ($wasOffline && ! $wasTimedOut) {
+                // Explicit manual offline is sticky: only the driver can undo it.
                 $driver->connection_status = 'disconnected';
                 $driver->active_trip_id = null;
             } else {
-                // Driver was online/busy-available; heartbeat keeps them connected.
+                // Online, or auto-offline from a heartbeat timeout: reconnect restores online.
                 $driver->availability = 'online';
                 $driver->connection_status = 'connected';
                 $driver->active_trip_id = null;
@@ -202,15 +203,25 @@ class DriverAvailabilityController extends Controller
             }
 
             $driver->save();
-            return $this->payload($driver->fresh(), $ably);
+            return [
+                'payload' => $this->payload($driver->fresh(), $ably),
+                'recovered' => $wasTimedOut && $driver->availability !== 'offline',
+                'changed' => $previousAvailability !== $driver->availability,
+            ];
         });
 
-        // Publish lightweight heartbeat/presence (non-blocking best effort).
+        $payload = $result['payload'];
+        $fresh = Driver::find($driver->id);
+
+        // Publish presence transitions immediately so the admin dashboard updates
+        // without waiting for the next poll.
         try {
-            $fresh = Driver::find($driver->id);
             if ($fresh) {
+                if ($result['changed']) {
+                    $this->publish($ably, $fresh, $payload, 'availability.changed');
+                    $this->publish($ably, $fresh, $payload, $result['recovered'] ? 'driver.online' : 'driver.offline');
+                }
                 $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
-                $this->publish($ably, $fresh, $payload, 'driver.location');
             }
         } catch (\Throwable $e) { report($e); }
 

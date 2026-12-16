@@ -14,7 +14,7 @@ use Illuminate\Validation\Rule;
 
 class DriverController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, \App\Services\AblyService $ably): JsonResponse
     {
         $query = Driver::query()->orderBy('name');
 
@@ -62,7 +62,7 @@ class DriverController extends Controller
         $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
 
         return response()->json([
-            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter) {
+            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter, $ably) {
                 $row = $stats->get($driver->id);
                 $wallet = $wallets->get($driver->id);
                 $activeTrip = $activeTrips->get($driver->id);
@@ -76,18 +76,68 @@ class DriverController extends Controller
                 $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
                 $isStale = $lastSeen ? \Illuminate\Support\Carbon::parse($lastSeen)->lt(now()->subSeconds($staleAfter)) : true;
                 $onTrip = $activeTrip !== null;
+
+                // Resolve status transitions on every dashboard read so an offline
+                // driver appears without waiting for the app to report again.
+                // An active trip is never flipped to offline by a connectivity timeout.
+                $changed = false;
+                $event = null;
+                if (! $onTrip) {
+                    if ($isStale && in_array($driver->availability, ['online', 'busy'], true)) {
+                        $driver->availability = 'offline';
+                        $driver->connection_status = 'disconnected';
+                        $driver->offline_reason = $driver->offline_reason ?: 'heartbeat_timeout';
+                        $changed = true;
+                        $event = 'driver.offline';
+                    } elseif (! $isStale && $driver->availability === 'offline' && $driver->offline_reason === 'heartbeat_timeout') {
+                        // Heartbeat resumed after the 3-minute timeout: restore online.
+                        $driver->availability = 'online';
+                        $driver->connection_status = 'connected';
+                        $driver->offline_reason = null;
+                        $changed = true;
+                        $event = 'driver.online';
+                    }
+                } elseif ($driver->availability !== 'busy' || $driver->active_trip_id !== $activeTrip->id) {
+                    $driver->availability = 'busy';
+                    $driver->active_trip_id = $activeTrip->id;
+                    $driver->offline_reason = null;
+                    $changed = true;
+                    $event = 'availability.changed';
+                }
+                if ($changed) {
+                    $driver->save();
+                }
+
                 $availability = $onTrip ? 'on_trip' : ((($driver->availability === 'online' || $driver->availability === 'busy') && !$isStale) ? 'online' : 'offline');
                 $connectionStatus = $onTrip ? ($isStale ? 'disconnected' : 'connected') : ($availability === 'online' ? 'connected' : 'disconnected');
 
                 $payload['onTrip'] = $onTrip;
+                $payload['isOnline'] = $availability === 'online';
                 $payload['activeTripId'] = $activeTrip?->id;
                 $payload['activeTripStatus'] = $activeTrip?->status;
                 $payload['activeTripStartedAt'] = $activeTrip?->started_at?->toISOString();
                 $payload['availability'] = $availability;
+                $payload['status'] = $availability;
                 $payload['connectionStatus'] = $connectionStatus;
+                $payload['offlineReason'] = $driver->offline_reason;
+                $payload['driverId'] = $driver->id;
                 $payload['lastHeartbeatAt'] = $driver->last_heartbeat_at?->toISOString();
                 $payload['lastSeenAt'] = $lastSeen ? \Illuminate\Support\Carbon::parse($lastSeen)->toISOString() : null;
                 $payload['lastLocationAt'] = $driver->last_location_at?->toISOString();
+                $payload['location'] = $driver->location;
+
+                if ($changed && $ably->enabled()) {
+                    try {
+                        $channel = $ably->prefix() . ':drivers';
+                        $ably->publish($channel, 'availability.changed', $payload);
+                        if ($event) {
+                            $ably->publish($channel, $event, $payload);
+                        }
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                }
+
                 return $payload;
             }),
         ]);
