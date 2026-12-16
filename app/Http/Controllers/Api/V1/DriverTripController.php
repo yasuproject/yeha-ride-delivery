@@ -516,6 +516,10 @@ class DriverTripController extends Controller
             $ride->timeline = $this->appendTimeline($ride->timeline, 'completed', $ride->completed_at);
             $ride->save();
 
+            if ($ride->passenger_id) {
+                Passenger::where('id', $ride->passenger_id)->increment('total_rides');
+            }
+
             if (isset($data['finalPoint'])) {
                 DB::table('ride_track_points')->insertOrIgnore([[
                     'client_point_id' => 'final_' . $ride->id,
