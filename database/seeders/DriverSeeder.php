@@ -7,12 +7,20 @@ use Illuminate\Support\Facades\DB;
 
 class DriverSeeder extends Seeder
 {
+    private function generatePublicDriverId(): string
+    {
+        return 'YA-' . str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+    }
+
     public function run(): void
     {
         foreach (MockData::get('mockDrivers') as $driver) {
+            $existing = DB::table('drivers')->where('id', $driver['id'])->value('public_driver_id');
+            $publicId = $existing ?: $this->generatePublicDriverId();
             DB::table('drivers')->updateOrInsert(
                 ['id' => $driver['id']],
                 [
+                    'public_driver_id' => $publicId,
                     'company_id' => $driver['companyId'],
                     'name' => $driver['name'],
                     'phone' => $driver['phone'],
@@ -53,9 +61,12 @@ class DriverSeeder extends Seeder
         ];
 
         foreach ($mekelleDrivers as $i => $d) {
+            $existing = DB::table('drivers')->where('id', $d['id'])->value('public_driver_id');
+            $publicId = $existing ?: $this->generatePublicDriverId();
             DB::table('drivers')->updateOrInsert(
                 ['id' => $d['id']],
                 [
+                    'public_driver_id' => $publicId,
                     'company_id' => 'comp_yeha',
                     'first_name' => $d['first_name'],
                     'last_name' => $d['last_name'],

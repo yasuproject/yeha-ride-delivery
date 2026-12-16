@@ -15,6 +15,7 @@ class Driver extends Model
 
     protected $fillable = [
         'id',
+        'public_driver_id',
         'company_id',
         'first_name',
         'last_name',
