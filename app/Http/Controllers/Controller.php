@@ -8,24 +8,12 @@ use Illuminate\Http\Request;
 abstract class Controller
 {
     /**
-     * Resolve the active tenant (company) for the current request.
-     * Super admins may target a tenant via the X-Tenant-ID header; all other
-     * users are always scoped to their own company.
+     * Single-company mode: always scope to the one company in this project.
      */
     protected function tenantId(Request $request): ?string
     {
-        /** @var User|null $user */
-        $user = $request->user();
-
-        if (! $user) {
-            return null;
-        }
-
-        if ($user->role === 'super_admin') {
-            return $request->header('X-Tenant-ID') ?: $user->company_id;
-        }
-
-        return $user->company_id;
+        // Always use the single company; ignore multi-tenant headers/user company switching.
+        return 'comp_yeha';
     }
 
     protected function isSuperAdmin(Request $request): bool

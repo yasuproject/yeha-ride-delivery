@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n';
 import {
   BarChart3,
   Bell,
-  Building2,
   Car,
   ChevronLeft,
   ChevronRight,
@@ -79,15 +78,7 @@ function handleLocaleChange(event) {
   setAppLocale(value);
 }
 
-function handleTenantSwitch(event) {
-  const id = (event.target).value;
-  tenantStore.setActiveTenant(id);
-  toastStore.push({
-    title: tenantStore.branding.companyName,
-    description: t('nav.switchTenant'),
-    variant: 'info',
-  });
-}
+
 
 async function handleLogout() {
   await authStore.logout();
@@ -199,27 +190,6 @@ watch(
         </div>
 
         <div class="flex items-center gap-2.5 shrink-0">
-          <!-- Active Company / Tenant Switcher (shows dropdown only if multiple tenants exist) -->
-          <div v-if="authStore.isSuperAdmin && tenantStore.companies.length > 1" class="hidden sm:flex items-center gap-1.5">
-            <Building2 class="h-4 w-4 text-neutral-700 dark:text-neutral-300" />
-            <select
-              :value="tenantStore.activeCompanyId"
-              @change="handleTenantSwitch"
-              class="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-950 focus:border-amber-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-            >
-              <option v-for="c in tenantStore.companies" :key="c.id" :value="c.id">
-                {{ c.branding.companyName }}
-              </option>
-            </select>
-          </div>
-          <div
-            v-else-if="authStore.isSuperAdmin"
-            class="hidden sm:flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-neutral-100 px-2.5 py-1.5 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-amber-300"
-          >
-            <Building2 class="h-3.5 w-3.5 text-amber-800 dark:text-amber-300" />
-            <span>{{ tenantStore.branding.companyName }}</span>
-          </div>
-
           <!-- Language Selector -->
           <select
             :value="locale"
