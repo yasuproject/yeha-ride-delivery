@@ -1754,20 +1754,6 @@
       "createdAt": "2026-12-04T06:58:00Z"
     },
     {
-      "id": "txn_04",
-      "reference": "TXN-PAY-402",
-      "companyId": "comp_yeha",
-      "type": "driver_payout",
-      "direction": "debit",
-      "amount": 4500,
-      "currency": "ETB",
-      "paymentMethod": "telebirr",
-      "partyName": "Tesfay Gebru",
-      "partyRole": "driver",
-      "status": "completed",
-      "createdAt": "2026-12-03T17:30:00Z"
-    },
-    {
       "id": "txn_05",
       "reference": "TXN-DEP-118",
       "companyId": "comp_yeha",

@@ -9,6 +9,10 @@ class FinanceSeeder extends Seeder
 {
     public function run(): void
     {
+        // Remove the old demo withdrawal/payout example so the driver wallet
+        // never shows it as a real transaction.
+        DB::table('transactions')->whereIn('id', ['txn_04'])->delete();
+
         foreach (MockData::get('mockTransactions') as $transaction) {
             DB::table('transactions')->updateOrInsert(
                 ['id' => $transaction['id']],
