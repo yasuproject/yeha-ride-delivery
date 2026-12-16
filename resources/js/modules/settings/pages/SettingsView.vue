@@ -32,6 +32,7 @@ const smsConfiguredOnServer = Boolean(window.config?.smsConfigured);
 const roles = ref([]);
 const users = ref([]);
 const userForm = ref({ name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' });
+const editingUserId = ref(null);
 const selectedRoleKey = ref('dispatcher');
 const auditLogs = ref([]);
 
@@ -132,6 +133,43 @@ async function loadUsers() {
     users.value = await settingsService.listUsers();
   } catch (e) {
     users.value = [];
+  }
+}
+
+async function createUser() {
+  try {
+    if (!userForm.value.name || !userForm.value.email || !userForm.value.password) {
+      toastStore.push({ title: 'Users', description: 'Name, email and password are required.', variant: 'error' });
+      return;
+    }
+    await settingsService.createUser({ ...userForm.value });
+    toastStore.push({ title: 'User created', description: userForm.value.email, variant: 'success' });
+    userForm.value = { name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' };
+    editingUserId.value = null;
+    await loadUsers();
+  } catch (e) {
+    toastStore.push({ title: 'Users', description: e?.response?.data?.message || 'Could not create user.', variant: 'error' });
+  }
+}
+
+function startEditUser(u) {
+  editingUserId.value = u.id;
+  userForm.value = { name: u.name || '', email: u.email || '', phone: u.phone || '', role: u.role || 'dispatcher', password: '', status: u.status || 'active' };
+}
+
+function cancelEditUser() {
+  editingUserId.value = null;
+  userForm.value = { name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' };
+}
+
+async function toggleUserStatus(u) {
+  try {
+    const newStatus = u.status === 'suspended' ? 'active' : 'suspended';
+    await settingsService.updateUser(u.id, { status: newStatus });
+    toastStore.push({ title: 'User updated', description: `${u.email} is now ${newStatus}.`, variant: 'success' });
+    await loadUsers();
+  } catch (e) {
+    toastStore.push({ title: 'Users', description: 'Could not update status.', variant: 'error' });
   }
 }
 
@@ -282,13 +320,25 @@ watch(
             <input v-model="brandForm.primaryColor" type="color" class="mt-1 h-10 w-full rounded border border-neutral-300 dark:border-neutral-700" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('settings.secondaryColor') }}</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Secondary Gold</label>
             <input v-model="brandForm.secondaryColor" type="color" class="mt-1 h-10 w-full rounded border border-neutral-300 dark:border-neutral-700" />
           </div>
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('settings.accentColor') }}</label>
             <input v-model="brandForm.accentColor" type="color" class="mt-1 h-10 w-full rounded border border-neutral-300 dark:border-neutral-700" />
           </div>
+        </div>
+
+        <div class="border-t border-neutral-200 dark:border-neutral-800 pt-4 mt-2">
+          <h3 class="text-xs font-bold text-neutral-900 dark:text-neutral-100 mb-3">Admin Controls</h3>
+          <label class="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+            <input type="checkbox" v-model="brandForm.allowDriverProfileEdit" class="rounded" />
+            Allow drivers to edit profile from app
+          </label>
+          <label class="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200 mt-2">
+            <input type="checkbox" v-model="brandForm.showCompanyLogo" class="rounded" />
+            Show company logo in dashboards
+          </label>
         </div>
 
         <button type="submit" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
@@ -396,6 +446,68 @@ watch(
         <button type="button" @click="saveModules" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
           {{ t('app.save') }}
         </button>
+      </div>
+    </div>
+
+    <!-- Users Management -->
+    <div v-if="activeTab === 'users'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white mb-4">User Management</h2>
+      <form class="space-y-4 max-w-2xl mb-6" @submit.prevent="createUser">
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Name</label>
+            <input v-model="userForm.name" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email</label>
+            <input v-model="userForm.email" type="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Phone</label>
+            <input v-model="userForm.phone" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role</label>
+            <select v-model="userForm.role" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
+              <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Password {{ editingUserId ? '(leave blank to keep)' : '' }}</label>
+            <input v-model="userForm.password" type="password" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Status</label>
+            <select v-model="userForm.status" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button type="submit" class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950">{{ editingUserId ? 'Update User' : 'Create User' }}</button>
+          <button v-if="editingUserId" type="button" @click="cancelEditUser" class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-bold dark:border-neutral-700">Cancel</button>
+        </div>
+      </form>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-neutral-200 dark:border-neutral-800">
+            <tr><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Email</th><th class="py-2 pr-4">Role</th><th class="py-2 pr-4">Status</th><th class="py-2 pr-4">Actions</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in users" :key="u.id" class="border-b border-neutral-100 dark:border-neutral-800">
+              <td class="py-2 pr-4">{{ u.name }}</td>
+              <td class="py-2 pr-4">{{ u.email }}</td>
+              <td class="py-2 pr-4">{{ u.role }}</td>
+              <td class="py-2 pr-4">{{ u.status }}</td>
+              <td class="py-2 pr-4 flex gap-2">
+                <button type="button" @click="startEditUser(u)" class="text-amber-600 hover:underline">Edit</button>
+                <button type="button" @click="toggleUserStatus(u)" class="text-blue-600 hover:underline">{{ u.status === 'suspended' ? 'Activate' : 'Suspend' }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="!users.length" class="py-4 text-neutral-500 text-sm">No users yet.</p>
       </div>
     </div>
 
