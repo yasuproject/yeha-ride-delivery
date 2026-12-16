@@ -222,20 +222,33 @@ class DispatchOfferService
 
         $payload = $this->offerPayload($ride->fresh() ?? $ride, $offer, $distanceKm);
 
-        $prefix = $this->ably->prefix();
-        $this->ably->publish($prefix . ':driver:' . $driver->id, 'trip.requested', $payload);
+        // Realtime and push are independent delivery paths. An Ably outage
+        // must never prevent FCM from notifying a driver whose app is closed.
+        try {
+            $prefix = $this->ably->prefix();
+            $this->ably->publish($prefix . ':driver:' . $driver->id, 'trip.requested', $payload);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        // Persist the in-app notification and send FCM regardless of Ably state.
         $this->notifyDriverOffer($driver, $ride, $offer);
 
-        $this->ably->publish($prefix . ':drivers', 'dispatch.offered', [
-            'rideId' => $ride->id,
-            'reference' => $ride->reference,
-            'driverId' => $driver->id,
-            'driverName' => $driver->name,
-            'offerId' => $offer->id,
-            'attempt' => $offer->attempt,
-            'distanceToPickupKm' => $distanceKm,
-            'expiresAt' => $expiry->toIso8601String(),
-        ]);
+        try {
+            $prefix = $this->ably->prefix();
+            $this->ably->publish($prefix . ':drivers', 'dispatch.offered', [
+                'rideId' => $ride->id,
+                'reference' => $ride->reference,
+                'driverId' => $driver->id,
+                'driverName' => $driver->name,
+                'offerId' => $offer->id,
+                'attempt' => $offer->attempt,
+                'distanceToPickupKm' => $distanceKm,
+                'expiresAt' => $expiry->toIso8601String(),
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return [
             'status' => 'offered',
@@ -251,9 +264,8 @@ class DispatchOfferService
     }
 
     /**
-     * Stop a losing driver's ringing alert when a trip gets assigned to
-     * someone else (or cancelled): Ably for live apps + a data-only FCM so
-     * the background handler cancels the full-screen alert on killed apps.
+     * Stop a losing driver's alert when a trip gets assigned or cancelled:
+     * Ably for live apps plus data-only FCM for background/terminated apps.
      */
     public function notifyDriverOfferCancelled(Driver $driver, Ride $ride, string $reason = 'trip_assigned'): void
     {
@@ -355,12 +367,17 @@ class DispatchOfferService
                 $offer->update(['status' => 'expired', 'responded_at' => now()]);
                 $stats['expired']++;
 
-                $prefix = $this->ably->prefix();
-                $this->ably->publish($prefix . ':driver:' . $offer->driver_id, 'trip.cancelled', [
-                    'rideId' => $offer->ride_id,
-                    'reason' => 'offer_expired',
-                ]);
+                try {
+                    $prefix = $this->ably->prefix();
+                    $this->ably->publish($prefix . ':driver:' . $offer->driver_id, 'trip.cancelled', [
+                        'rideId' => $offer->ride_id,
+                        'reason' => 'offer_expired',
+                    ]);
+                } catch (Throwable $e) {
+                    report($e);
+                }
 
+                // Expiry/cascade processing continues even if realtime is down.
                 $ride = $offer->ride;
                 if ($ride && $ride->status === 'searching') {
                     // Only cascade automatically when no other driver is still
@@ -441,11 +458,9 @@ class DispatchOfferService
         }
 
         try {
-            // Data-only on purpose: when the driver app is killed/locked, a
-            // data message wakes the app's background handler, which posts a
-            // full-screen "incoming call" alert with the request sound and
-            // Accept/Reject buttons. Title/body ride inside the data block so
-            // that handler has everything it needs to draw the alert.
+            // Data-only on purpose: the Android background handler creates
+            // the local heads-up notification with Accept/Reject actions.
+            // Keep title/body and ride details in the data block for that path.
             $pickupName = trim((string) ($ride->pickup['name'] ?? 'Pickup'));
             $destinationName = trim((string) ($ride->destination['name'] ?? 'Destination'));
             $this->fcm->sendToOwner('driver', $driver->id, 'New trip request', 'A passenger is waiting nearby. Tap to accept or reject.', [

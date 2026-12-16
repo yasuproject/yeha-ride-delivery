@@ -38,9 +38,15 @@ class DeviceTokenController extends Controller
         if (is_string($locale) && $locale !== '') {
             $attrs['locale'] = strtolower(substr($locale, 0, 10));
         }
+        // The database has a global unique index on token. Upsert by token
+        // first so a device changing driver accounts is reassigned cleanly
+        // instead of causing a duplicate-key exception.
         DeviceToken::updateOrCreate(
-            ['owner_type' => $ownerType, 'owner_id' => $ownerId, 'token' => $token],
-            $attrs
+            ['token' => $token],
+            array_merge($attrs, [
+                'owner_type' => $ownerType,
+                'owner_id' => $ownerId,
+            ])
         );
     }
 }

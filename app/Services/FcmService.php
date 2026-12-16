@@ -185,25 +185,30 @@ class FcmService
             $message = [
                 'token' => $token,
                 'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
+                // Keep trip requests strictly data-only on Android. The Android
+                // background handler creates the local alert with its actions.
+                // Including android.notification here can make FCM treat the
+                // message as a display notification and skip that Dart handler.
                 'android' => [
                     'priority' => 'HIGH',
-                    'notification' => [
-                        'sound' => $sound,
-                        'channel_id' => $channel,
-                        'icon' => 'ic_stat_yeha',
-                        'color' => '#059669',
-                        'tag' => $this->notificationTag($data),
-                        'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
-                        'visibility' => 'PUBLIC',
-                        'notification_priority' => 'PRIORITY_MAX',
-                        'default_vibrate_timings' => false,
-                        'vibrate_timings' => ['0.16s', '0.09s', '0.16s'],
-                    ],
+                    'ttl' => $isTripRequest ? '180s' : '3600s',
                 ],
             ];
             if (!$isTripRequest) {
-                // Notification payload: Android/iOS system displays this even when
-                // the Flutter app is backgrounded, swiped away, or terminated.
+                $message['android']['notification'] = [
+                    'sound' => $sound,
+                    'channel_id' => $channel,
+                    'icon' => 'ic_stat_yeha',
+                    'color' => '#059669',
+                    'tag' => $this->notificationTag($data),
+                    'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+                    'visibility' => 'PUBLIC',
+                    'notification_priority' => 'PRIORITY_MAX',
+                    'default_vibrate_timings' => false,
+                    'vibrate_timings' => ['0.16s', '0.09s', '0.16s'],
+                ];
+                // Notification payload: Android/iOS system displays this even
+                // when the Flutter app is backgrounded or terminated.
                 $message['notification'] = [
                     'title' => $title,
                     'body' => $body,
@@ -239,7 +244,10 @@ class FcmService
                 // If token is unregistered, remove it.
                 $bodyJson = $res->json();
                 $err = is_array($bodyJson) ? (($bodyJson['error']['details'][0]['errorCode'] ?? $bodyJson['error']['status'] ?? null)) : null;
-                if (in_array($err, ['UNREGISTERED', 'INVALID_ARGUMENT'], true)) {
+                // INVALID_ARGUMENT can describe a malformed message payload,
+                // not just a bad device token. Only UNREGISTERED proves that
+                // this registration token is no longer valid.
+                if ($err === 'UNREGISTERED') {
                     DeviceToken::where('token', $token)->delete();
                 }
                 return ['ok' => false, 'error' => is_string($err) ? $err : ('http_' . $res->status())];
