@@ -30,6 +30,8 @@ const smsForm = ref({
 const smsConfiguredOnServer = Boolean(window.config?.smsConfigured);
 
 const roles = ref([]);
+const users = ref([]);
+const userForm = ref({ name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' });
 const selectedRoleKey = ref('dispatcher');
 const auditLogs = ref([]);
 
@@ -125,6 +127,14 @@ async function loadSecurityData() {
   auditLogs.value = logs;
 }
 
+async function loadUsers() {
+  try {
+    users.value = await settingsService.listUsers();
+  } catch (e) {
+    users.value = [];
+  }
+}
+
 
 async function saveBranding() {
   await tenantStore.updateBranding(brandForm.value);
@@ -194,6 +204,7 @@ onMounted(async () => {
   }
   syncForms();
   void loadSecurityData();
+  void loadUsers();
 });
 
 watch(() => tenantStore.activeCompanyId, () => {
@@ -217,6 +228,7 @@ watch(
           { key: 'branding', label: t('settings.branding') },
           { key: 'pricing', label: t('settings.pricing') },
           { key: 'integrations', label: t('settings.integrations') },
+          { key: 'users', label: 'Users' },
           { key: 'rbac', label: t('settings.rbac') },
           { key: 'audit', label: t('settings.auditLogs') },
         ]"

@@ -30,6 +30,21 @@ export const settingsService = {
     return structuredClone(rolesState[idx]);
   },
 
+  async listUsers() {
+    const { data } = await httpClient.get('/users');
+    return data.data || [];
+  },
+
+  async createUser(payload) {
+    const { data } = await httpClient.post('/users', payload);
+    return data;
+  },
+
+  async updateUser(id, payload) {
+    const { data } = await httpClient.patch(`/users/${id}`, payload);
+    return data;
+  },
+
   async listAuditLogs(companyId, isSuperAdmin = false) {
     if (appEnv.apiMode === 'laravel') {
       const { data } = await httpClient.get('/audit-logs');

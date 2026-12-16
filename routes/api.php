@@ -208,6 +208,9 @@ Route::prefix('v1')->group(function () {
         // RBAC, audit & settings
         Route::get('roles', [SettingController::class, 'roles']);
         Route::patch('roles/{roleKey}/permissions', [SettingController::class, 'togglePermission']);
+        Route::get('users', [\App\Http\Controllers\Api\V1\UserController::class, 'index']);
+        Route::post('users', [\App\Http\Controllers\Api\V1\UserController::class, 'store']);
+        Route::patch('users/{user}', [\App\Http\Controllers\Api\V1\UserController::class, 'update']);
         Route::get('audit-logs', [SettingController::class, 'auditLogs']);
         Route::get('settings/fcm', [SettingController::class, 'getFcmSettings']);
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
