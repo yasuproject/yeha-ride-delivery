@@ -32,7 +32,9 @@ export const dispatchService = {
 
   async getNearbyDrivers(rideId) {
     const response = await httpClient.get(`/dispatch/rides/${rideId}/drivers`);
-    return response.data?.data || null;
+    // Controller returns ['data' => ['rideId' => ..., 'drivers' => ...]],
+    // so response.data already holds the drivers list — do not double-wrap.
+    return response.data || null;
   },
 
   async sendOffer(rideId, payload) {
