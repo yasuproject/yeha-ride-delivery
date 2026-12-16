@@ -45,6 +45,15 @@ export const settingsService = {
     return data;
   },
 
+  async uploadCompanyLogo(companyId, file) {
+    const formData = new FormData();
+    formData.append('logo', file);
+    const { data } = await httpClient.post(`/companies/${companyId}/logo`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
   async listAuditLogs(companyId, isSuperAdmin = false) {
     if (appEnv.apiMode === 'laravel') {
       const { data } = await httpClient.get('/audit-logs');

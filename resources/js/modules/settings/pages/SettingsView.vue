@@ -188,6 +188,26 @@ async function saveBranding() {
   toastStore.push({ title: t('settings.branding'), description: t('app.save'), variant: 'success' });
 }
 
+async function uploadLogo(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  try {
+    const updated = await settingsService.uploadCompanyLogo(tenantStore.activeCompanyId, file);
+    // update local form and store
+    if (updated?.branding) {
+      brandForm.value = { ...brandForm.value, ...updated.branding };
+      // refresh tenant store data
+      await tenantStore.fetchCompanies();
+      syncForms();
+    }
+    toastStore.push({ title: 'Logo uploaded', description: 'Company logo updated.', variant: 'success' });
+  } catch (e) {
+    toastStore.push({ title: 'Logo upload failed', description: e?.response?.data?.message || 'Could not upload logo.', variant: 'error' });
+  }
+  // clear input
+  if (event.target) event.target.value = '';
+}
+
 async function savePricing() {
   try {
     const saved = await tenantStore.updateFareConfig(fareForm.value);
@@ -310,7 +330,24 @@ watch(
           </div>
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Time Zone</label>
-            <input v-model="brandForm.timezone" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            <select v-model="brandForm.timezone" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
+              <option value="Africa/Addis_Ababa">Africa/Addis_Ababa (EAT, UTC+3)</option>
+              <option value="UTC">UTC</option>
+              <option value="Africa/Nairobi">Africa/Nairobi (EAT, UTC+3)</option>
+              <option value="Europe/London">Europe/London (GMT/BST)</option>
+              <option value="America/New_York">America/New_York (EST/EDT)</option>
+              <option value="Asia/Dubai">Asia/Dubai (GST, UTC+4)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Company Logo</label>
+          <div class="mt-1 flex items-center gap-3">
+            <input type="file" accept="image/*" @change="uploadLogo" class="block text-sm text-neutral-700 dark:text-neutral-200" />
+          </div>
+          <div v-if="brandForm.logoUrl" class="mt-2">
+            <img :src="brandForm.logoUrl" alt="Logo" class="h-16 max-w-[200px] object-contain rounded border border-neutral-200 dark:border-neutral-700 bg-white p-1" />
           </div>
         </div>
 

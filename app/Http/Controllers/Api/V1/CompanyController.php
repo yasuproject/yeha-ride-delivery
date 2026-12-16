@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class CompanyController extends Controller
@@ -101,6 +102,33 @@ class CompanyController extends Controller
             }
         }
 
+        $company->save();
+
+        return response()->json($company->fresh()->toApiArray());
+    }
+
+    public function uploadLogo(Request $request, string $id): JsonResponse
+    {
+        $company = Company::findOrFail($id);
+        if (! $this->isSuperAdmin($request) && $company->id !== $request->user()?->company_id) {
+            abort(404);
+        }
+
+        $request->validate([
+            'logo' => ['required', 'file', 'image', 'max:2048'],
+        ]);
+
+        $file = $request->file('logo');
+        $path = $file->store('company-logos', 'public');
+        $url = Storage::url($path);
+        // Make it absolute URL if needed
+        if (!str_starts_with($url, 'http')) {
+            $url = url($url);
+        }
+
+        $branding = $company->branding ?? [];
+        $branding['logoUrl'] = $url;
+        $company->branding = $branding;
         $company->save();
 
         return response()->json($company->fresh()->toApiArray());

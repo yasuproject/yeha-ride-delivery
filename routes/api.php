@@ -129,6 +129,7 @@ Route::prefix('v1')->group(function () {
         Route::get('companies/{company}', [CompanyController::class, 'show']);
         Route::post('companies', [CompanyController::class, 'store']);
         Route::patch('companies/{company}', [CompanyController::class, 'update']);
+        Route::post('companies/{company}/logo', [CompanyController::class, 'uploadLogo']);
         Route::patch('companies/{company}/status', [CompanyController::class, 'updateStatus']);
 
         // Fleet & passengers
