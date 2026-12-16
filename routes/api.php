@@ -183,6 +183,8 @@ Route::prefix('v1')->group(function () {
             Route::post('quotes', [\App\Http\Controllers\Api\V1\DispatchController::class, 'estimateQuote']);
             Route::post('rides', [\App\Http\Controllers\Api\V1\DispatchController::class, 'storeRide']);
             Route::get('rides/{ride}/status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'rideStatus']);
+            Route::get('rides/{ride}/drivers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers']);
+            Route::post('rides/{ride}/offer', [\App\Http\Controllers\Api\V1\DispatchController::class, 'sendOffer']);
             Route::get('stats', [\App\Http\Controllers\Api\V1\DispatchController::class, 'getStats']);
             Route::get('offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
             Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);

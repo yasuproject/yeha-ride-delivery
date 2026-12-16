@@ -29,4 +29,14 @@ export const dispatchService = {
     const response = await httpClient.get(`/dispatch/rides/${rideId}/status`);
     return response.data?.data || null;
   },
+
+  async getNearbyDrivers(rideId) {
+    const response = await httpClient.get(`/dispatch/rides/${rideId}/drivers`);
+    return response.data?.data || null;
+  },
+
+  async sendOffer(rideId, payload) {
+    const response = await httpClient.post(`/dispatch/rides/${rideId}/offer`, payload);
+    return response.data?.data || null;
+  },
 };

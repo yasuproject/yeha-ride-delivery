@@ -104,7 +104,8 @@ class DriverDispatchController extends Controller
         }
 
         try {
-            $ride = DB::transaction(function () use ($driver, $rideId) {
+            $losingDriverIds = [];
+            $ride = DB::transaction(function () use ($driver, $rideId, &$losingDriverIds) {
                 $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
 
                 if ($ride->status !== 'searching') {
@@ -132,11 +133,21 @@ class DriverDispatchController extends Controller
                 $offer->responded_at = now();
                 $offer->save();
 
-                // Cancel any other pending offers for this ride.
+                // Cancel any other pending offers for this ride (send-all
+                // mode: first driver to accept wins). Remember the losers
+                // so their ringing alerts can be stopped after commit.
+                $losingDriverIds = DispatchOffer::where('ride_id', $ride->id)
+                    ->where('id', '!=', $offer->id)
+                    ->where('status', 'pending')
+                    ->pluck('driver_id')
+                    ->unique()
+                    ->values()
+                    ->all();
+
                 DispatchOffer::where('ride_id', $ride->id)
                     ->where('id', '!=', $offer->id)
                     ->where('status', 'pending')
-                    ->update(['status' => 'cancelled']);
+                    ->update(['status' => 'cancelled', 'responded_at' => now()]);
 
                 // Update ride
                 $ride->driver_id = $driver->id;
@@ -216,6 +227,15 @@ class DriverDispatchController extends Controller
             report($e);
         }
 
+        // Stop the losing drivers' ringing alerts (Ably trip.cancelled for
+        // live apps + data-only FCM trip_cancelled for killed apps).
+        foreach ($losingDriverIds as $losingDriverId) {
+            $losingDriver = Driver::find($losingDriverId);
+            if ($losingDriver) {
+                $this->offerService->notifyDriverOfferCancelled($losingDriver, $ride, 'trip_assigned');
+            }
+        }
+
         return response()->json([
             'ok' => true,
             'ride' => $ride->toApiArray(),
@@ -251,11 +271,21 @@ class DriverDispatchController extends Controller
 
         $outcome = null;
         if ($ride && $ride->status === 'searching') {
-            // Cascade to the next nearest eligible driver (best effort).
-            try {
-                $outcome = $this->offerService->offerNext($ride);
-            } catch (Throwable $e) {
-                report($e);
+            // Dispatcher-led mode can leave other drivers holding pending
+            // offers; only auto-cascade when nobody else is ringing.
+            $otherPending = DispatchOffer::where('ride_id', $ride->id)
+                ->where('status', 'pending')
+                ->where(function ($q) {
+                    $q->whereNull('expires_at')->orWhere('expires_at', '>=', now());
+                })
+                ->exists();
+
+            if (! $otherPending) {
+                try {
+                    $outcome = $this->offerService->offerNext($ride);
+                } catch (Throwable $e) {
+                    report($e);
+                }
             }
         }
 

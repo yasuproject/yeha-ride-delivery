@@ -205,24 +205,102 @@ class DispatchController extends Controller
             return $ride;
         });
 
-        // Post-commit: offer to the nearest online driver. The booking is
-        // already committed, so a dispatch failure must never 500 the booking.
+        // Post-commit: the Dispatch Center shows the online-driver dialog
+        // first and the dispatcher picks who receives the request, so no
+        // offer is sent automatically here. The nearby list rides along in
+        // the response so the dialog opens instantly (it refreshes itself
+        // while open over GET rides/{ride}/drivers).
         $isNew = (bool) ($ride->wasRecentlyCreated ?? false);
-        $outcome = ['status' => 'duplicate'];
-        if ($isNew) {
-            try {
-                $outcome = $this->offerService->offerNext($ride);
-            } catch (\Throwable $e) {
-                report($e);
-                $outcome = ['status' => 'dispatch_failed', 'rideId' => $ride->id];
-            }
-        }
+        $nearbyDrivers = $isNew ? $this->nearbyDriverList($ride) : [];
 
         return response()->json([
             'data' => $ride->toApiArray(),
             'duplicate' => ! $isNew,
-            'dispatch' => $outcome,
+            'drivers' => $nearbyDrivers,
         ], 201);
+    }
+
+    /**
+     * Online nearby drivers eligible for this ride (dispatcher dialog list).
+     * Drivers who already received an offer for the ride are excluded.
+     */
+    public function nearbyDrivers(Request $request, string $rideId): JsonResponse
+    {
+        $ride = Ride::where('id', $rideId)->first()
+            ?? Ride::where('reference', $rideId)->first();
+
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
+        }
+
+        return response()->json([
+            'data' => [
+                'rideId' => $ride->id,
+                'reference' => $ride->reference,
+                'status' => $ride->status,
+                'drivers' => $this->nearbyDriverList($ride),
+            ],
+        ]);
+    }
+
+    /**
+     * Send the trip request to dispatcher-picked driver(s): a single driver
+     * ({driverId}), several ({driverIds: [...]}), or every eligible online
+     * driver ({all: true} — "send all").
+     */
+    public function sendOffer(Request $request, string $rideId): JsonResponse
+    {
+        $data = $request->validate([
+            'driverId' => ['nullable', 'string'],
+            'driverIds' => ['nullable', 'array'],
+            'driverIds.*' => ['string'],
+            'all' => ['nullable', 'boolean'],
+        ]);
+
+        $ride = Ride::where('id', $rideId)->first()
+            ?? Ride::where('reference', $rideId)->first();
+
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
+        }
+
+        if (! empty($data['all'])) {
+            $outcome = $this->offerService->offerToAll($ride);
+        } else {
+            $ids = $data['driverIds'] ?? (isset($data['driverId']) ? [$data['driverId']] : []);
+            if ($ids === []) {
+                return response()->json(['ok' => false, 'message' => 'Pick at least one driver, or use send-all.'], 422);
+            }
+            $outcome = $this->offerService->offerToDrivers($ride, $ids);
+        }
+
+        if (($outcome['status'] ?? '') === 'not_searching') {
+            return response()->json(['ok' => false, 'message' => 'This ride is no longer searching for a driver.'], 409);
+        }
+
+        return response()->json(['data' => $outcome]);
+    }
+
+    /**
+     * Serializable nearby-driver list for the Dispatch Center dialog.
+     *
+     * @return array<int, array<string,mixed>>
+     */
+    protected function nearbyDriverList(Ride $ride): array
+    {
+        return array_map(function (array $entry) {
+            $driver = $entry['driver'];
+
+            return [
+                'id' => $driver->id,
+                'name' => $driver->name,
+                'phone' => $driver->phone,
+                'plate' => $driver->plate_number,
+                'rating' => isset($driver->rating) ? (float) $driver->rating : null,
+                'avatarUrl' => $driver->avatar_url,
+                'distanceToPickupKm' => round((float) $entry['distance'], 2),
+            ];
+        }, $this->offerService->eligibleDrivers($ride));
     }
 
     /**
@@ -240,12 +318,14 @@ class DispatchController extends Controller
             return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
         }
 
-        $pendingOffer = \App\Models\DispatchOffer::where('ride_id', $ride->id)
-            ->where('status', 'pending')
-            ->where('expires_at', '>=', now())
+        $offers = \App\Models\DispatchOffer::where('ride_id', $ride->id)
             ->with('driver:id,name,phone,plate_number')
-            ->orderByDesc('attempt')
-            ->first();
+            ->orderBy('attempt')
+            ->get();
+
+        $isPending = fn ($offer) => $offer->status === 'pending'
+            && ($offer->expires_at === null || $offer->expires_at->gte(now()));
+        $pendingOffers = $offers->filter($isPending);
 
         $data = [
             'rideId' => $ride->id,
@@ -253,6 +333,25 @@ class DispatchController extends Controller
             'status' => $ride->status,
             'driver' => null,
             'currentOffer' => null,
+            'offers' => $offers->map(function ($offer) use ($isPending) {
+                $pending = $isPending($offer);
+
+                return [
+                    'offerId' => $offer->id,
+                    'driverId' => $offer->driver_id,
+                    'driverName' => $offer->driver?->name,
+                    'driverPhone' => $offer->driver?->phone,
+                    'plate' => $offer->driver?->plate_number,
+                    'distanceToPickupKm' => round((float) $offer->distance_km, 2),
+                    'status' => $pending ? 'pending' : $offer->status,
+                    'expiresAt' => $offer->expires_at?->toIso8601String(),
+                    'respondedAt' => $offer->responded_at?->toIso8601String(),
+                    'attempt' => (int) $offer->attempt,
+                    'secondsRemaining' => $pending && $offer->expires_at
+                        ? max(0, (int) now()->diffInSeconds($offer->expires_at, false))
+                        : 0,
+                ];
+            })->values(),
         ];
 
         if ($ride->driver_id) {
@@ -264,15 +363,18 @@ class DispatchController extends Controller
             ];
         }
 
-        if ($pendingOffer) {
+        $latestPending = $pendingOffers->last();
+        if ($latestPending) {
             $data['currentOffer'] = [
-                'offerId' => $pendingOffer->id,
-                'driverId' => $pendingOffer->driver_id,
-                'driverName' => $pendingOffer->driver?->name,
-                'distanceToPickupKm' => (float) $pendingOffer->distance_km,
-                'expiresAt' => $pendingOffer->expires_at?->toIso8601String(),
-                'attempt' => (int) $pendingOffer->attempt,
-                'secondsRemaining' => max(0, (int) now()->diffInSeconds($pendingOffer->expires_at, false)),
+                'offerId' => $latestPending->id,
+                'driverId' => $latestPending->driver_id,
+                'driverName' => $latestPending->driver?->name,
+                'distanceToPickupKm' => (float) $latestPending->distance_km,
+                'expiresAt' => $latestPending->expires_at?->toIso8601String(),
+                'attempt' => (int) $latestPending->attempt,
+                'secondsRemaining' => $latestPending->expires_at
+                    ? max(0, (int) now()->diffInSeconds($latestPending->expires_at, false))
+                    : 0,
             ];
         }
 

@@ -103,11 +103,20 @@ class FcmService
         try {
             $channel = $this->channelFor($data);
             $sound = $this->soundFor($data);
+            // Trip requests are data-only: a `notification` block would be
+            // displayed by the system directly when the app is killed, and
+            // the app's background handler (which posts the full-screen
+            // calling alert) would never run. Data-only high-priority
+            // messages wake that handler instead.
+            $isTripRequest = (($data['type'] ?? '') === 'trip_requested');
             $payload = [
                 'to' => $token,
                 'priority' => 'high',
                 'android_channel_id' => $channel,
-                'notification' => [
+                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
+            ];
+            if (!$isTripRequest) {
+                $payload['notification'] = [
                     'title' => $title,
                     'body' => $body,
                     'sound' => $sound,
@@ -115,9 +124,8 @@ class FcmService
                     'color' => '#059669',
                     'tag' => $this->notificationTag($data),
                     'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
-                ],
-                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
-            ];
+                ];
+            }
             $res = Http::withToken($serverKey)
                 ->acceptJson()
                 ->asJson()
@@ -168,32 +176,41 @@ class FcmService
 
             $channel = $this->channelFor($data);
             $sound = $this->soundFor($data);
-            $payload = [
-                'message' => [
-                    'token' => $token,
-                    // Notification payload: Android/iOS system displays this even when
-                    // the Flutter app is backgrounded, swiped away, or terminated.
-                    // Do not rely on a Dart background service/local notification.
+            // Trip requests are data-only on Android: a `notification` block
+            // would be displayed by the system directly when the app is
+            // killed and the app's background handler would never run.
+            // Data-only high-priority messages wake that handler, which posts
+            // the full-screen "incoming call" alert with Accept/Reject.
+            $isTripRequest = (($data['type'] ?? '') === 'trip_requested');
+            $message = [
+                'token' => $token,
+                'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
+                'android' => [
+                    'priority' => 'HIGH',
                     'notification' => [
-                        'title' => $title,
-                        'body' => $body,
+                        'sound' => $sound,
+                        'channel_id' => $channel,
+                        'icon' => 'ic_stat_yeha',
+                        'color' => '#059669',
+                        'tag' => $this->notificationTag($data),
+                        'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+                        'visibility' => 'PUBLIC',
+                        'notification_priority' => 'PRIORITY_MAX',
+                        'default_vibrate_timings' => false,
+                        'vibrate_timings' => ['0.16s', '0.09s', '0.16s'],
                     ],
-                    'data' => $this->stringifyData($data + ['title' => $title, 'body' => $body, 'click_action' => 'FLUTTER_NOTIFICATION_CLICK']),
-                    'android' => [
-                        'priority' => 'HIGH',
-                        'notification' => [
-                            'sound' => $sound,
-                            'channel_id' => $channel,
-                            'icon' => 'ic_stat_yeha',
-                            'color' => '#059669',
-                            'tag' => $this->notificationTag($data),
-                            'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
-                            'visibility' => 'PUBLIC',
-                            'notification_priority' => 'PRIORITY_MAX',
-                            'default_vibrate_timings' => false,
-                            'vibrate_timings' => ['0.16s', '0.09s', '0.16s'],
-                        ],
-                    ],
+                ],
+            ];
+            if (!$isTripRequest) {
+                // Notification payload: Android/iOS system displays this even when
+                // the Flutter app is backgrounded, swiped away, or terminated.
+                $message['notification'] = [
+                    'title' => $title,
+                    'body' => $body,
+                ];
+            }
+            $payload = [
+                'message' => array_merge($message, [
                     'apns' => [
                         'headers' => [
                             'apns-priority' => '10',
@@ -212,7 +229,7 @@ class FcmService
                             ],
                         ],
                     ],
-                ],
+                ]), // apns is merged in after `token`/`data`/`android` above
             ];
 
             $url = 'https://fcm.googleapis.com/v1/projects/' . rawurlencode($projectId) . '/messages:send';

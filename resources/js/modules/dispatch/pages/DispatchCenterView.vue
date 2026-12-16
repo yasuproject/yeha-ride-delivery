@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { Search, User, Phone, MapPin, Navigation, Calculator, CheckCircle2, AlertCircle, Loader2, X, Clock, Package, Droplets } from 'lucide-vue-next';
+import { Search, User, Phone, MapPin, Navigation, Calculator, CheckCircle2, AlertCircle, Loader2, X, Clock, Package, Droplets, Send, RefreshCw, Star, BellRing } from 'lucide-vue-next';
 import { dispatchService } from '../services/dispatchService';
 import { placeService } from '@/modules/places/services/placeService';
 import LeafletMap from '@/components/maps/LeafletMap.vue';
@@ -89,9 +89,15 @@ const driveTypes = [
 const bookingLoading = ref(false);
 const bookingSuccess = ref(null);
 const bookingError = ref('');
-const bookingDispatch = ref(null); // immediate offerNext() outcome from storeRide
 const bookingStatus = ref(null); // latest GET /dispatch/rides/{id}/status poll
 let bookingStatusTimer = null;
+
+// --- Driver Selection Dialog State ---
+const showDriversDialog = ref(false);
+const nearbyDrivers = ref([]); // online drivers from GET rides/{id}/drivers + booking response
+const driversLoading = ref(false);
+const sendingTo = ref(null); // driverId currently being sent to, or 'all'
+const dialogError = ref('');
 
 // --- Stats ---
 const stats = ref(null);
@@ -294,7 +300,12 @@ const submitBooking = async () => {
 
     const res = await dispatchService.storeRide(payload);
     bookingSuccess.value = res.data;
-    bookingDispatch.value = res.dispatch || null;
+    // Booking no longer auto-offers: the dispatcher picks who receives the
+    // request from the online-driver dialog (backend returns the eligible
+    // nearby list under `drivers` so the dialog opens instantly).
+    nearbyDrivers.value = Array.isArray(res.drivers) ? res.drivers : [];
+    dialogError.value = '';
+    showDriversDialog.value = true;
     loadStats();
     startBookingStatusPolling(res.data?.id);
   } catch (e) {
@@ -335,11 +346,99 @@ const startBookingStatusPolling = (rideId) => {
   bookingStatusTimer = setInterval(tick, 4000);
 };
 
+// --- Driver Dialog Actions ---
+const refreshNearbyDrivers = async () => {
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId) return;
+  driversLoading.value = true;
+  dialogError.value = '';
+  try {
+    const data = await dispatchService.getNearbyDrivers(rideId);
+    nearbyDrivers.value = data?.drivers || [];
+  } catch (e) {
+    dialogError.value = e.response?.data?.message || 'Could not refresh nearby drivers.';
+  } finally {
+    driversLoading.value = false;
+  }
+};
+
+// Latest offer per driver from the status poll (rideStatus.offers[]), so the
+// dialog can show live pending/rejected/expired/accepted states per driver.
+const offerByDriverId = computed(() => {
+  const map = {};
+  for (const offer of bookingStatus.value?.offers || []) {
+    map[offer.driverId] = offer;
+  }
+  return map;
+});
+
+const sendRequestToDriver = async (driver) => {
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId || sendingTo.value) return;
+  sendingTo.value = driver.id;
+  dialogError.value = '';
+  try {
+    await dispatchService.sendOffer(rideId, { driverId: driver.id });
+    // Refresh both lists: status poll updates offer states, dialog list refresh
+    // drops this driver (no longer eligible for a new offer on this ride).
+    bookingStatus.value = await dispatchService.getRideStatus(rideId);
+    try {
+      const data = await dispatchService.getNearbyDrivers(rideId);
+      nearbyDrivers.value = data?.drivers || [];
+    } catch (_) { /* keep current list; status poll is the source of truth */ }
+  } catch (e) {
+    dialogError.value = e.response?.data?.message || 'Could not send request to this driver.';
+  } finally {
+    sendingTo.value = null;
+  }
+};
+
+const sendRequestToAll = async () => {
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId || sendingTo.value) return;
+  sendingTo.value = 'all';
+  dialogError.value = '';
+  try {
+    await dispatchService.sendOffer(rideId, { all: true });
+    bookingStatus.value = await dispatchService.getRideStatus(rideId);
+    try {
+      const data = await dispatchService.getNearbyDrivers(rideId);
+      nearbyDrivers.value = data?.drivers || [];
+    } catch (_) { /* keep current list; status poll is the source of truth */ }
+  } catch (e) {
+    dialogError.value = e.response?.data?.message || 'Could not send request to all drivers.';
+  } finally {
+    sendingTo.value = null;
+  }
+};
+
+const pendingOfferCount = computed(() => {
+  return (bookingStatus.value?.offers || []).filter((o) => o.status === 'pending').length;
+});
+
+const availableDriverCount = computed(() => nearbyDrivers.value.length);
+
+const formatCountdown = (seconds) => {
+  if (seconds == null) return '3:00';
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
 const dispatchStatusText = computed(() => {
   if (bookingStatus.value) {
     const s = bookingStatus.value;
     if (s.driver) {
       return `Accepted by ${s.driver.name || 'a driver'}${s.driver.plate ? ` • ${s.driver.plate}` : ''}${s.driver.phone ? ` • ${s.driver.phone}` : ''}`;
+    }
+    const pending = (s.offers || []).filter((o) => o.status === 'pending');
+    if (pending.length) {
+      const first = pending[0];
+      const name = first.driverName || 'a driver';
+      const secs = first.secondsRemaining != null ? ` — expires in ${formatCountdown(first.secondsRemaining)}` : '';
+      return pending.length === 1
+        ? `Offer sent to ${name}${secs}`
+        : `Offers sent to ${pending.length} drivers${secs} — first to accept wins`;
     }
     if (s.currentOffer) {
       const name = s.currentOffer.driverName || 'nearest driver';
@@ -347,25 +446,18 @@ const dispatchStatusText = computed(() => {
       const secs = s.currentOffer.secondsRemaining != null ? ` — expires in ${s.currentOffer.secondsRemaining}s` : '';
       return `Offer sent to ${name}${km}${secs}`;
     }
-    if (s.status === 'searching') return 'Searching for the nearest online driver in Mekelle…';
+    if (s.status === 'searching') return 'Waiting for a driver to accept in Mekelle…';
     return `Status: ${s.status}`;
   }
-  if (bookingDispatch.value?.status === 'offered') {
-    const d = bookingDispatch.value;
-    return `Offer sent to ${d.driverName || 'nearest driver'}${d.distanceToPickupKm != null ? ` (${d.distanceToPickupKm} km away)` : ''} — waiting for accept/reject`;
-  }
-  if (bookingDispatch.value?.status === 'no_driver') {
-    return 'No online driver available right now — the nearest driver coming online will be alerted automatically.';
-  }
-  if (bookingDispatch.value?.status === 'max_attempts') {
-    return 'All nearby drivers were contacted without acceptance. Please follow up manually.';
-  }
-  return 'Searching for nearest driver in Mekelle.';
+  return 'Waiting for a driver to accept in Mekelle.';
 });
 
 const resetForm = () => {
   stopBookingStatusPolling();
-  bookingDispatch.value = null;
+  showDriversDialog.value = false;
+  nearbyDrivers.value = [];
+  sendingTo.value = null;
+  dialogError.value = '';
   bookingStatus.value = null;
   localPhone.value = '';
   firstName.value = '';
@@ -655,7 +747,12 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
-          <button @click="resetForm" class="mt-4 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors">New Booking</button>
+          <div class="mt-4 flex gap-2">
+            <button v-if="bookingSuccess.status === 'searching'" @click="showDriversDialog = true" class="flex-1 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/40 transition-colors flex items-center justify-center gap-1.5">
+              <BellRing class="h-4 w-4" /> Drivers ({{ pendingOfferCount }} waiting)
+            </button>
+            <button @click="resetForm" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors">New Booking</button>
+          </div>
         </div>
 
         <!-- Submit -->
@@ -699,6 +796,120 @@ onUnmounted(() => {
         </div>
       </div>
 
+    </div>
+
+    <!-- Driver Selection Dialog -->
+    <div v-if="showDriversDialog"
+         class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+         @click.self="showDriversDialog = false">
+      <div class="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl overflow-hidden border border-neutral-200 dark:border-neutral-800">
+        <div class="px-6 py-4 border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-800/20 flex items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <BellRing class="h-5 w-5 text-emerald-600" />
+              <h3 class="font-black text-lg text-neutral-950 dark:text-white">Nearby Online Drivers</h3>
+            </div>
+            <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+              Booking <span class="font-mono font-bold">{{ bookingSuccess?.reference || bookingStatus?.reference || '' }}</span>
+              • {{ bookingSuccess?.distanceKm ?? '' }} km • {{ bookingSuccess?.fareAmount ?? '' }} ETB
+            </p>
+            <p class="text-xs text-neutral-400 mt-1">{{ pickupPlace?.name }} → {{ destinationPlace?.name }}</p>
+          </div>
+          <button @click="showDriversDialog = false" class="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800">
+            <X class="h-5 w-5" />
+          </button>
+        </div>
+
+        <div class="px-6 py-3 border-b border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-neutral-500">
+            {{ availableDriverCount }} available • {{ pendingOfferCount }} waiting to accept
+          </span>
+          <span class="text-xs text-neutral-400">• each request stays open for 3 minutes</span>
+          <button @click="refreshNearbyDrivers" :disabled="driversLoading"
+                  class="ml-auto flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:border-emerald-400 hover:text-emerald-600 disabled:opacity-50">
+            <RefreshCw class="h-3.5 w-3.5" :class="driversLoading ? 'animate-spin' : ''" />
+            Refresh
+          </button>
+          <button @click="sendRequestToAll" :disabled="!availableDriverCount || sendingTo !== null || bookingStatus?.status !== 'searching'"
+                  class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
+            <Loader2 v-if="sendingTo === 'all'" class="h-3.5 w-3.5 animate-spin" />
+            <Send v-else class="h-3.5 w-3.5" />
+            Send to all drivers
+          </button>
+        </div>
+
+        <div v-if="dialogError" class="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-900 px-4 py-3 text-sm text-red-700 dark:text-red-300 flex gap-2">
+          <AlertCircle class="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{{ dialogError }}</span>
+        </div>
+
+        <div class="overflow-y-auto px-6 py-4 space-y-2.5 grow">
+          <div v-for="driver in nearbyDrivers" :key="driver.id"
+               class="rounded-xl border p-3.5 flex items-center gap-3 transition-colors"
+               :class="bookingStatus?.driver?.id === driver.id
+                 ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/30'
+                 : 'border-neutral-200 dark:border-neutral-800 hover:border-emerald-300 dark:hover:border-emerald-700'">
+            <img v-if="driver.avatarUrl" :src="driver.avatarUrl" :alt="driver.name" class="h-11 w-11 rounded-full object-cover bg-neutral-100 dark:bg-neutral-800" />
+            <div v-else class="h-11 w-11 rounded-full bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-black">
+              {{ (driver.name || '?')[0].toUpperCase() }}
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-sm text-neutral-900 dark:text-white truncate">{{ driver.name }}</span>
+                <span v-if="driver.rating != null" class="flex items-center gap-0.5 text-xs font-bold text-amber-500">
+                  <Star class="h-3.5 w-3.5 fill-amber-500" /> {{ Number(driver.rating).toFixed(1) }}
+                </span>
+                <span v-if="driver.plate" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300">{{ driver.plate }}</span>
+              </div>
+              <div class="text-xs text-neutral-500 flex flex-wrap gap-x-3 mt-0.5">
+                <span class="font-mono">{{ driver.phone }}</span>
+                <span><b class="text-emerald-600">{{ driver.distanceToPickupKm }} km</b> from pickup</span>
+              </div>
+              <div v-if="offerByDriverId[driver.id]" class="text-xs mt-1.5 flex items-center gap-1.5"
+                   :class="{
+                     'text-emerald-600 font-bold': offerByDriverId[driver.id].status === 'pending' || offerByDriverId[driver.id].status === 'accepted',
+                     'text-neutral-400': ['rejected', 'expired', 'cancelled'].includes(offerByDriverId[driver.id].status),
+                   }">
+                <Loader2 v-if="offerByDriverId[driver.id].status === 'pending'" class="h-3.5 w-3.5 animate-spin" />
+                <CheckCircle2 v-else-if="offerByDriverId[driver.id].status === 'accepted'" class="h-3.5 w-3.5" />
+                <Clock v-else class="h-3.5 w-3.5" />
+                <template v-if="offerByDriverId[driver.id].status === 'pending'">
+                  Request sent — expires in {{ formatCountdown(offerByDriverId[driver.id].secondsRemaining) }}
+                </template>
+                <template v-else-if="offerByDriverId[driver.id].status === 'accepted'">Accepted the trip</template>
+                <template v-else>Request {{ offerByDriverId[driver.id].status }}</template>
+              </div>
+            </div>
+            <button @click="sendRequestToDriver(driver)"
+                    :disabled="sendingTo !== null || bookingStatus?.status !== 'searching' || offerByDriverId[driver.id]?.status === 'pending'"
+                    class="shrink-0 flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
+              <Loader2 v-if="sendingTo === driver.id" class="h-3.5 w-3.5 animate-spin" />
+              <Send v-else class="h-3.5 w-3.5" />
+              Send request
+            </button>
+          </div>
+
+          <div v-if="!nearbyDrivers.length" class="text-center py-10">
+            <BellRing class="h-10 w-10 mx-auto text-neutral-300 dark:text-neutral-600" />
+            <div class="font-bold text-neutral-700 dark:text-neutral-200 mt-3">No online drivers nearby right now</div>
+            <p class="text-sm text-neutral-400 mt-1 max-w-sm mx-auto">Drivers appear here as soon as they go online near the pickup. Hit Refresh, or keep this booking — already-sent requests stay open for 3 minutes.</p>
+            <p v-if="pendingOfferCount" class="text-sm text-emerald-600 font-bold mt-2">{{ pendingOfferCount }} request(s) still waiting for an answer</p>
+          </div>
+        </div>
+
+        <div class="px-6 py-3.5 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-800/20 flex flex-wrap items-center gap-2">
+          <span v-if="bookingStatus?.driver" class="text-sm font-bold text-emerald-600 flex items-center gap-1.5">
+            <CheckCircle2 class="h-4 w-4" /> Accepted by {{ bookingStatus.driver.name }} {{ bookingStatus.driver.plate ? `• ${bookingStatus.driver.plate}` : '' }}
+          </span>
+          <span v-else class="text-xs text-neutral-500">{{ dispatchStatusText }}</span>
+          <button @click="showDriversDialog = false" class="ml-auto text-xs font-bold px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:border-neutral-400">
+            Close
+          </button>
+          <button @click="resetForm" class="text-xs font-bold px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">
+            New booking
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
