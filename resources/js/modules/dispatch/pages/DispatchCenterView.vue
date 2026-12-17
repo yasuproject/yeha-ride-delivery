@@ -474,9 +474,25 @@ const resetForm = () => {
 };
 
 const realtimeOff = ref(null);
+let statsTimer = null;
+
+const stopStatsPolling = () => {
+  if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+};
+
+const startStatsPolling = () => {
+  stopStatsPolling();
+  statsTimer = setInterval(() => {
+    loadStats();
+    if (bookingSuccess.value?.id && showDriversDialog.value) {
+      refreshNearbyDrivers();
+    }
+  }, 10000);
+};
 
 onMounted(() => {
   loadStats();
+  startStatsPolling();
   // Auto-select pickup target initially? User clicks tabs to switch.
   realtimeOff.value = realtimeService.on('driver:presence', () => {
     loadStats();
@@ -489,6 +505,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopBookingStatusPolling();
+  stopStatsPolling();
   if (typeof realtimeOff.value === 'function') realtimeOff.value();
 });
 </script>
