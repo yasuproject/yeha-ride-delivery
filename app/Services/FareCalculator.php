@@ -5,16 +5,22 @@ namespace App\Services;
 class FareCalculator
 {
     /**
-     * Haversine distance in kilometres with the same 1.28 urban road factor
-     * used by the frontend (Mekelle street routing estimate).
+     * Straight-line distance multiplied by an urban road factor. The factor is
+     * configurable (ROUTE_ROAD_FACTOR, default 1.28 for Mekelle) and is used
+     * ONLY as a fallback estimate when OSRM road routing is unavailable.
      */
     public static function distanceKm(array $a, array $b): float
     {
-        return round(self::straightLineKm($a, $b) * 1.28, 2);
+        $factor = self::configFloat('services.routing.road_factor', 1.28);
+        if ($factor <= 0) {
+            $factor = 1.28;
+        }
+
+        return round(self::straightLineKm($a, $b) * $factor, 2);
     }
 
     /**
-     * Raw great-circle distance between two coordinate arrays.
+     * Raw great-circle (Haversine) distance between two coordinate arrays.
      *
      * @param  array{lat?: float|int, lng?: float|int}  $a
      * @param  array{lat?: float|int, lng?: float|int}  $b
@@ -33,14 +39,35 @@ class FareCalculator
         $sinLat = sin($dLat / 2);
         $sinLng = sin($dLng / 2);
         $h = $sinLat * $sinLat + cos($toRad($lat1)) * cos($toRad($lat2)) * $sinLng * $sinLng;
-        $c = 2 * atan2(sqrt($h), sqrt(1 - $h));
+        $c = 2 * atan2(sqrt(max(0.0, min(1.0, $h))), sqrt(max(0.0, 1 - $h)));
 
         return 6371 * $c;
     }
 
+    /**
+     * Estimated duration for a fallback (straight-line) distance. Uses a
+     * configurable average speed (ROUTE_AVERAGE_SPEED_KMH, default 24 km/h).
+     * This is an estimate only; OSRM duration is preferred when available.
+     */
     public static function estimateDurationMin(float $distanceKm): int
     {
-        return max(4, (int) round(($distanceKm / 24) * 60));
+        $speed = self::configFloat('services.routing.average_speed_kmh', 24.0);
+        if ($speed <= 0) {
+            $speed = 24.0;
+        }
+
+        return max(4, (int) round((max(0.0, $distanceKm) / $speed) * 60));
+    }
+
+    private static function configFloat(string $key, float $default): float
+    {
+        try {
+            $value = config($key, $default);
+        } catch (\Throwable) {
+            return $default;
+        }
+
+        return is_numeric($value) ? (float) $value : $default;
     }
 
     /**

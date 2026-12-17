@@ -65,6 +65,39 @@ class RouteApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.source', 'fallback')
             ->assertJsonPath('data.approximate', true)
+            ->assertJsonPath('data.warning', fn ($value) => is_string($value) && $value !== '')
             ->assertJsonPath('data.distanceKm', fn ($value) => $value > 0);
+    }
+
+    public function test_osrm_timeout_returns_fallback_estimate(): void
+    {
+        Http::fake([
+            '*/route/v1/driving/*' => function () {
+                throw new \Illuminate\Http\Client\ConnectionException('timed out');
+            },
+        ]);
+
+        $this->postJson('/api/v1/public/routes/estimate', [
+            'pickup' => ['lat' => 13.4100, 'lng' => 39.4100],
+            'destination' => ['lat' => 13.5600, 'lng' => 39.5600],
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback')
+            ->assertJsonPath('data.approximate', true);
+    }
+
+    public function test_osrm_invalid_payload_returns_fallback_estimate(): void
+    {
+        Http::fake([
+            '*/route/v1/driving/*' => Http::response(['code' => 'Ok', 'routes' => []]),
+        ]);
+
+        $this->postJson('/api/v1/public/routes/estimate', [
+            'pickup' => ['lat' => 13.4100, 'lng' => 39.4100],
+            'destination' => ['lat' => 13.5600, 'lng' => 39.5600],
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback')
+            ->assertJsonPath('data.approximate', true);
     }
 }

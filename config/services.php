@@ -33,6 +33,14 @@ return [
         // fine for local development only; production must override this.
         'base_url' => env('OSRM_BASE_URL', 'https://router.project-osrm.org'),
         'timeout' => env('OSRM_TIMEOUT', 8),
+        'cache_minutes' => (int) env('OSRM_CACHE_MINUTES', 10),
+    ],
+
+    // Fallback-only routing estimate (used when OSRM is unavailable). These
+    // values are clearly labeled as estimates and never replace real GPS/OSRM.
+    'routing' => [
+        'road_factor' => (float) env('ROUTE_ROAD_FACTOR', 1.28),
+        'average_speed_kmh' => (float) env('ROUTE_AVERAGE_SPEED_KMH', 24),
     ],
 
     'ably' => [
