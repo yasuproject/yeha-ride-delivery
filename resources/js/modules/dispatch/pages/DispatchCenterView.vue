@@ -771,7 +771,7 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="mt-4 flex gap-2">
-            <button v-if="bookingSuccess.status === 'searching'" @click="showDriversDialog = true" class="flex-1 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/40 transition-colors flex items-center justify-center gap-1.5">
+            <button v-if="bookingSuccess.status === 'searching' && !bookingStatus?.driver" @click="showDriversDialog = true" class="flex-1 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/40 transition-colors flex items-center justify-center gap-1.5">
               <BellRing class="h-4 w-4" /> Drivers ({{ pendingOfferCount }} waiting)
             </button>
             <button @click="resetForm" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors">New Booking</button>
@@ -844,10 +844,13 @@ onUnmounted(() => {
         </div>
 
         <div class="px-6 py-3 border-b border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center gap-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-neutral-500">
-            {{ availableDriverCount }} available • {{ pendingOfferCount }} waiting to accept
+          <span v-if="bookingStatus?.status === 'searching' && !bookingStatus?.driver" class="text-xs font-bold uppercase tracking-wider text-neutral-500">
+            {{ availableDriverCount }} available / {{ pendingOfferCount }} waiting to accept
           </span>
-          <span class="text-xs text-neutral-400">• each request stays open for 3 minutes</span>
+          <span v-else class="text-xs font-bold uppercase tracking-wider text-emerald-600">
+            Driver accepted - dispatch in progress
+          </span>
+          <span v-if="bookingStatus?.status === 'searching' && !bookingStatus?.driver" class="text-xs text-neutral-400">/ each request stays open for 3 minutes</span>
           <button @click="refreshNearbyDrivers" :disabled="driversLoading"
                   class="ml-auto flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:border-emerald-400 hover:text-emerald-600 disabled:opacity-50">
             <RefreshCw class="h-3.5 w-3.5" :class="driversLoading ? 'animate-spin' : ''" />
