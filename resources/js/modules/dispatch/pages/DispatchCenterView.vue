@@ -473,36 +473,42 @@ const resetForm = () => {
   bookingSuccess.value = null;
 };
 
+const realtimeOff = ref(null);
+
 onMounted(() => {
   loadStats();
   // Auto-select pickup target initially? User clicks tabs to switch.
+  realtimeOff.value = realtimeService.on('driver:presence', () => {
+    loadStats();
+    if (bookingSuccess.value?.id && showDriversDialog.value) {
+      refreshNearbyDrivers();
+      loadBookingStatus(bookingSuccess.value.id);
+    }
+  });
 });
 
 onUnmounted(() => {
   stopBookingStatusPolling();
+  if (typeof realtimeOff.value === 'function') realtimeOff.value();
 });
 </script>
 
 <template>
   <div class="p-4 md:p-6 space-y-6 max-w-[1600px] mx-auto">
     <!-- Header -->
-    <div class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 class="font-display text-2xl font-black text-neutral-950 dark:text-white">Dispatch Center</h1>
-        <p class="text-sm text-neutral-500 dark:text-neutral-400">Telephone bookings • Mekelle Operations</p>
-      </div>
-      <div v-if="stats" class="flex items-center gap-3">
-        <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-4 py-2 shadow-sm">
-          <span class="block text-[10px] font-bold uppercase tracking-wider text-neutral-400">Active</span>
-          <span class="text-lg font-bold text-neutral-900 dark:text-white">{{ stats.active }}</span>
+    <div class="flex flex-wrap items-center justify-end gap-4">
+      <div v-if="stats" class="flex flex-wrap items-center gap-3">
+        <div class="min-w-[120px] rounded-2xl border border-emerald-100/80 bg-white/90 px-4 py-3 shadow-[0_8px_24px_-18px_rgba(16,185,129,0.45)] backdrop-blur dark:border-emerald-900/40 dark:bg-neutral-900/90">
+          <span class="block text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-400">Active</span>
+          <span class="mt-1 block text-xl font-black text-neutral-900 dark:text-white">{{ stats.active }}</span>
         </div>
-        <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-4 py-2 shadow-sm">
-          <span class="block text-[10px] font-bold uppercase tracking-wider text-neutral-400">Drivers Online</span>
-          <span class="text-lg font-bold text-emerald-600">{{ stats.driversOnline }}</span>
+        <div class="min-w-[140px] rounded-2xl border border-emerald-100/80 bg-gradient-to-br from-emerald-50 to-white px-4 py-3 shadow-[0_8px_24px_-18px_rgba(16,185,129,0.45)] dark:border-emerald-900/40 dark:from-emerald-950/30 dark:to-neutral-900">
+          <span class="block text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700/70 dark:text-emerald-400/70">Drivers Online</span>
+          <span class="mt-1 block text-xl font-black text-emerald-600 dark:text-emerald-400">{{ stats.driversOnline }}</span>
         </div>
-        <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-4 py-2 shadow-sm">
-          <span class="block text-[10px] font-bold uppercase tracking-wider text-neutral-400">Completed Today</span>
-          <span class="text-lg font-bold text-neutral-900 dark:text-white">{{ stats.completedToday }}</span>
+        <div class="min-w-[150px] rounded-2xl border border-neutral-200/80 bg-white/90 px-4 py-3 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.25)] backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/90">
+          <span class="block text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-400">Completed Today</span>
+          <span class="mt-1 block text-xl font-black text-neutral-900 dark:text-white">{{ stats.completedToday }}</span>
         </div>
       </div>
     </div>
@@ -512,8 +518,8 @@ onUnmounted(() => {
       <div class="lg:col-span-5 space-y-6">
 
         <!-- Passenger Card -->
-        <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-sm overflow-hidden">
-          <div class="px-5 py-4 border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-800/20 flex items-center gap-2">
+        <div class="overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-[0_10px_30px_-20px_rgba(15,23,42,0.35)] dark:border-neutral-800 dark:bg-neutral-900">
+          <div class="flex items-center gap-2 border-b border-neutral-100 bg-gradient-to-r from-emerald-50/80 via-white to-white px-5 py-4 dark:border-neutral-800 dark:from-emerald-950/20 dark:via-neutral-900 dark:to-neutral-900">
             <User class="h-4 w-4 text-emerald-600" />
             <h2 class="font-bold text-sm uppercase tracking-wide text-neutral-700 dark:text-neutral-200">Passenger</h2>
             <div v-if="passengerFound" class="ml-auto flex items-center gap-1.5 text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded-full border border-emerald-100 dark:bg-emerald-950/30 dark:border-emerald-900">
@@ -834,7 +840,7 @@ onUnmounted(() => {
                   class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
             <Loader2 v-if="sendingTo === 'all'" class="h-3.5 w-3.5 animate-spin" />
             <Send v-else class="h-3.5 w-3.5" />
-            Send to all drivers
+            Send to all eligible online drivers
           </button>
         </div>
 

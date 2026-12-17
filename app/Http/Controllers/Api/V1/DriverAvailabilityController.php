@@ -138,7 +138,10 @@ class DriverAvailabilityController extends Controller
                 }
             }
 
-            $this->applyLocation($driver, $data);
+            // Do not expose live GPS to general availability/list channel while on trip.
+            if (! $activeTrip) {
+                $this->applyLocation($driver, $data);
+            }
             $driver->last_heartbeat_at = now();
             $driver->last_seen_at = now();
             $driver->save();
@@ -180,7 +183,12 @@ class DriverAvailabilityController extends Controller
             $wasTimedOut = $wasOffline && $driver->offline_reason === 'heartbeat_timeout';
             $previousAvailability = $driver->availability;
 
-            $this->applyLocation($driver, $data);
+            // Never store/publish live GPS to the general availability/driver-list
+            // channel during an active trip. Active trip tracking uses the trip
+            // tracking endpoint/service instead.
+            if (! $activeTrip) {
+                $this->applyLocation($driver, $data);
+            }
             $driver->last_heartbeat_at = now();
             $driver->last_seen_at = now();
 
@@ -244,7 +252,7 @@ class DriverAvailabilityController extends Controller
     private function activeTrip(string $driverId): ?Ride
     {
         return Ride::where('driver_id', $driverId)
-            ->whereIn('status', ['accepted', 'in_progress'])
+            ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
             ->orderByDesc('created_at')
             ->first();
     }
@@ -331,6 +339,9 @@ class DriverAvailabilityController extends Controller
             ? ($isStale ? 'disconnected' : 'connected')
             : ($availability === 'online' ? 'connected' : 'disconnected');
 
+        $location = $activeTrip ? null : $driver->location;
+        $lastLocationAt = $activeTrip ? null : optional($driver->last_location_at)->toISOString();
+
         return [
             'driverId' => $driver->id,
             'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
@@ -340,11 +351,12 @@ class DriverAvailabilityController extends Controller
             'isOnline' => $isOnlineAvailable,
             'onTrip' => (bool) $activeTrip,
             'activeTripId' => $activeTrip?->id,
+            'activeTripStatus' => $activeTrip?->status,
             'isStale' => $isStale,
             'lastHeartbeatAt' => optional($driver->last_heartbeat_at)->toISOString(),
             'lastSeenAt' => $lastSeen?->toISOString(),
-            'lastLocationAt' => optional($driver->last_location_at)->toISOString(),
-            'location' => $driver->location,
+            'lastLocationAt' => $lastLocationAt,
+            'location' => $location,
             'vehicleType' => $driver->vehicle_type,
             'serviceTypes' => $driver->service_types ?? [],
             'offlineReason' => $driver->offline_reason,

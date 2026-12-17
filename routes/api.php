@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CompanyController;
@@ -225,3 +225,4 @@ Route::prefix('v1')->group(function () {
         Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
     });
 });
+

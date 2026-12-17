@@ -51,7 +51,7 @@ class DriverController extends Controller
         $activeTrips = collect();
         if (!empty($ids)) {
             $activeTrips = \App\Models\Ride::whereIn('driver_id', $ids)
-                ->whereIn('status', ['accepted', 'in_progress'])
+                ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
                 ->orderByDesc('created_at')
                 ->get()
                 ->keyBy('driver_id');
@@ -111,11 +111,28 @@ class DriverController extends Controller
                 $availability = $onTrip ? 'on_trip' : ((($driver->availability === 'online' || $driver->availability === 'busy') && !$isStale) ? 'online' : 'offline');
                 $connectionStatus = $onTrip ? ($isStale ? 'disconnected' : 'connected') : ($availability === 'online' ? 'connected' : 'disconnected');
 
+                $progressPct = null;
+                if ($activeTrip) {
+                    $planned = (float) ($activeTrip->distance_km ?? 0);
+                    $actual = (float) ($activeTrip->actual_distance_km ?? 0);
+                    if ($planned > 0) {
+                        $progressPct = max(0, min(99, (int) round(($actual / $planned) * 100)));
+                    } elseif (($activeTrip->duration_min ?? 0) > 0 && $activeTrip->started_at) {
+                        $elapsed = max(0, now()->diffInMinutes($activeTrip->started_at));
+                        $progressPct = max(0, min(99, (int) round(($elapsed / max(1, (int) $activeTrip->duration_min)) * 100)));
+                    } else {
+                        $progressPct = 0;
+                    }
+                    if (($activeTrip->status ?? '') === 'completed') $progressPct = 100;
+                }
+
                 $payload['onTrip'] = $onTrip;
                 $payload['isOnline'] = $availability === 'online';
                 $payload['activeTripId'] = $activeTrip?->id;
                 $payload['activeTripStatus'] = $activeTrip?->status;
                 $payload['activeTripStartedAt'] = $activeTrip?->started_at?->toISOString();
+                $payload['activeTripProgressPct'] = $progressPct;
+                $payload['tripProgressPct'] = $progressPct;
                 $payload['availability'] = $availability;
                 $payload['status'] = $availability;
                 $payload['connectionStatus'] = $connectionStatus;
@@ -123,8 +140,9 @@ class DriverController extends Controller
                 $payload['driverId'] = $driver->id;
                 $payload['lastHeartbeatAt'] = $driver->last_heartbeat_at?->toISOString();
                 $payload['lastSeenAt'] = $lastSeen ? \Illuminate\Support\Carbon::parse($lastSeen)->toISOString() : null;
-                $payload['lastLocationAt'] = $driver->last_location_at?->toISOString();
-                $payload['location'] = $driver->location;
+                // Privacy: do not expose live GPS coordinates while on an active trip.
+                $payload['lastLocationAt'] = $onTrip ? null : ($driver->last_location_at?->toISOString());
+                $payload['location'] = $onTrip ? null : $driver->location;
 
                 if ($changed && $ably->enabled()) {
                     try {

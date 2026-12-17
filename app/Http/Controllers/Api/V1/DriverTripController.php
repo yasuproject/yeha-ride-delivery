@@ -232,51 +232,63 @@ class DriverTripController extends Controller
             return $ride;
         }
 
-        if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+        if (in_array($ride->status, ['completed', 'cancelled', 'rejected'], true)) {
             return response()->json([
                 'ok' => false,
+                'code' => 'TRIP_CLOSED',
                 'message' => 'This trip is already closed.',
             ], 422);
         }
 
-        if ($ride->started_at === null) {
-            // A driver can only run one trip at a time.
-            $other = Ride::where('driver_id', $ride->driver_id)
-                ->where('id', '!=', $ride->id)
-                ->whereIn('status', ['in_progress'])
-                ->exists();
-            if ($other) {
+        if ($ride->status === 'in_progress' && $ride->started_at !== null) {
+            return response()->json([
+                'data' => $ride->fresh()->toApiArray(),
+                'serverTime' => now()->toISOString(),
+                'duplicate' => true,
+            ]);
+        }
+
+        if (! in_array($ride->status, ['arrived', 'waiting_for_passenger'], true)) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'INVALID_TRIP_STATE',
+                'message' => 'You can start the trip only after arriving at pickup and confirming the passenger is in the vehicle.',
+            ], 409);
+        }
+
+        $other = Ride::where('driver_id', $ride->driver_id)
+            ->where('id', '!=', $ride->id)
+            ->whereIn('status', ['in_progress'])
+            ->exists();
+        if ($other) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'ACTIVE_TRIP_EXISTS',
+                'message' => 'You already have another trip in progress.',
+            ], 409);
+        }
+
+        try {
+            $driver = $request->attributes->get('driver');
+            if ($driver) app(WalletService::class)->assertCanStartTrip($driver);
+        } catch (\RuntimeException $e) {
+            if (str_starts_with($e->getMessage(), 'INSUFFICIENT_WALLET_BALANCE|')) {
+                [, $min, $balance] = array_pad(explode('|', $e->getMessage()), 3, null);
                 return response()->json([
                     'ok' => false,
-                    'message' => 'You already have another trip in progress.',
-                ], 409);
+                    'code' => 'INSUFFICIENT_WALLET_BALANCE',
+                    'message' => 'Insufficient wallet balance. Minimum required: ' . (float) $min . ' ETB.',
+                    'minimumBalance' => (float) $min,
+                    'walletBalance' => (float) $balance,
+                ], 422);
             }
-
-            try {
-                $driver = $request->attributes->get('driver');
-                if ($driver) app(WalletService::class)->assertCanStartTrip($driver);
-            } catch (\RuntimeException $e) {
-                if (str_starts_with($e->getMessage(), 'INSUFFICIENT_WALLET_BALANCE|')) {
-                    [, $min, $balance] = array_pad(explode('|', $e->getMessage()), 3, null);
-                    return response()->json([
-                        'ok' => false,
-                        'code' => 'INSUFFICIENT_WALLET_BALANCE',
-                        'message' => 'Insufficient wallet balance. Minimum required: ' . (float) $min . ' ETB.',
-                        'minimumBalance' => (float) $min,
-                        'walletBalance' => (float) $balance,
-                    ], 422);
-                }
-                throw $e;
-            }
-
-            $ride->started_at = now();
-            $ride->status = 'in_progress';
-            $ride->timeline = $this->appendTimeline($ride->timeline, 'in_progress', $ride->started_at);
-            $ride->save();
-        } elseif ($ride->status === 'accepted') {
-            $ride->status = 'in_progress';
-            $ride->save();
+            throw $e;
         }
+
+        $ride->started_at = $ride->started_at ?: now();
+        $ride->status = 'in_progress';
+        $ride->timeline = $this->appendTimeline($ride->timeline, 'in_progress', $ride->started_at);
+        $ride->save();
 
         $this->publishTripEvent($ride, 'trip.started', [
             'rideId' => $ride->id,
@@ -303,6 +315,11 @@ class DriverTripController extends Controller
         return $this->updateDispatchPhase($request, $rideId, 'arrived', 'trip.arrived');
     }
 
+    public function waiting(Request $request, string $rideId): JsonResponse
+    {
+        return $this->updateDispatchPhase($request, $rideId, 'waiting_for_passenger', 'trip.waiting');
+    }
+
     private function updateDispatchPhase(Request $request, string $rideId, string $status, string $event): JsonResponse
     {
         $driver = $request->attributes->get('driver');
@@ -312,15 +329,22 @@ class DriverTripController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (in_array($ride->status, ['completed', 'cancelled'], true)) {
-                return ['ride' => null, 'message' => 'Trip is already closed.'];
+            if (in_array($ride->status, ['completed', 'cancelled', 'rejected'], true)) {
+                return ['ride' => null, 'code' => 'TRIP_CLOSED', 'message' => 'Trip is already closed.'];
             }
 
-            $allowed = $status === 'driver_arriving'
-                ? ['accepted', 'driver_assigned']
-                : ['accepted', 'driver_arriving'];
+            if ($ride->status === $status) {
+                return ['ride' => $ride, 'message' => null, 'duplicate' => true];
+            }
+
+            $allowed = match ($status) {
+                'driver_arriving' => ['accepted', 'driver_assigned'],
+                'arrived' => ['accepted', 'driver_arriving', 'driver_assigned'],
+                'waiting_for_passenger' => ['arrived', 'driver_arriving', 'accepted'],
+                default => [],
+            };
             if (! in_array($ride->status, $allowed, true)) {
-                return ['ride' => null, 'message' => 'Trip is not in a valid phase for this update.'];
+                return ['ride' => null, 'code' => 'INVALID_TRIP_STATE', 'message' => 'Trip is not in a valid phase for this update.'];
             }
 
             $ride->status = $status;
@@ -332,6 +356,7 @@ class DriverTripController extends Controller
         if (! $result['ride']) {
             return response()->json([
                 'ok' => false,
+                'code' => $result['code'] ?? 'INVALID_TRIP_STATE',
                 'message' => $result['message'],
             ], 409);
         }
@@ -344,7 +369,7 @@ class DriverTripController extends Controller
             'driverId' => $driver->id,
         ]);
 
-        return response()->json(['data' => $ride->toApiArray()]);
+        return response()->json(['data' => $ride->toApiArray(), 'duplicate' => $result['duplicate'] ?? false]);
     }
 
     /**
@@ -359,11 +384,20 @@ class DriverTripController extends Controller
             return $ride;
         }
 
-        if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+        if (in_array($ride->status, ['completed', 'cancelled', 'rejected'], true)) {
             return response()->json([
                 'ok' => false,
+                'code' => 'TRIP_CLOSED',
                 'message' => 'This trip is already closed.',
             ], 422);
+        }
+
+        if ($ride->status !== 'in_progress') {
+            return response()->json([
+                'ok' => false,
+                'code' => 'INVALID_TRIP_STATE',
+                'message' => 'Trip tracking is allowed only while the trip is in progress.',
+            ], 409);
         }
 
         $data = $request->validate([
@@ -473,11 +507,20 @@ class DriverTripController extends Controller
             'finalPoint.lng' => ['required_with:finalPoint', 'numeric', 'between:-180,180'],
         ]);
 
-        if ($ride->status === 'cancelled') {
+        if (in_array($ride->status, ['cancelled', 'rejected'], true)) {
             return response()->json([
                 'ok' => false,
-                'message' => 'This trip was cancelled.',
+                'code' => 'TRIP_CLOSED',
+                'message' => 'This trip is already closed.',
             ], 422);
+        }
+
+        if ($ride->status !== 'in_progress') {
+            return response()->json([
+                'ok' => false,
+                'code' => 'INVALID_TRIP_STATE',
+                'message' => 'Trip can only be completed after it has started.',
+            ], 409);
         }
 
         // Server-side guard: the GPS distance can never exceed a generous
@@ -616,7 +659,7 @@ class DriverTripController extends Controller
         }
 
         $ride = Ride::where('driver_id', $driver->id)
-            ->whereIn('status', ['accepted', 'in_progress'])
+            ->whereIn('status', ['accepted', 'driver_arriving', 'arrived', 'waiting_for_passenger', 'in_progress'])
             ->orderByDesc('created_at')
             ->first();
 

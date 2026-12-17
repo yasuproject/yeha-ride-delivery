@@ -214,6 +214,10 @@ function upsertDriver(payload) {
     phone: payload.phone || (idx >= 0 ? drivers.value[idx].phone : ''),
     availability: payload.availability || (payload.isOnline ? 'online' : 'offline'),
     onTrip: !!payload.onTrip || payload.availability === 'on_trip',
+    activeTripId: payload.activeTripId ?? (idx >= 0 ? drivers.value[idx].activeTripId : null),
+    activeTripStatus: payload.activeTripStatus ?? (idx >= 0 ? drivers.value[idx].activeTripStatus : null),
+    activeTripProgressPct: payload.activeTripProgressPct ?? payload.tripProgressPct ?? (idx >= 0 ? drivers.value[idx].activeTripProgressPct : null),
+    connectionStatus: payload.connectionStatus ?? (idx >= 0 ? drivers.value[idx].connectionStatus : null),
     location: incomingLocation || (idx >= 0 ? drivers.value[idx].location : null),
     locationRecord: incomingLocationRecord || (idx >= 0 ? drivers.value[idx].locationRecord : null),
     lastSeenAt: payload.lastSeenAt || payload.last_seen_at || (idx >= 0 ? drivers.value[idx].lastSeenAt : null),
@@ -485,12 +489,21 @@ onBeforeUnmount(() => {
 
       <template #cell-availability="{ row }">
         <div class="space-y-1">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize"
+          <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide"
             :class="statusOf(row)==='online' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : statusOf(row)==='on_trip' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'">
             <span class="h-1.5 w-1.5 rounded-full" :class="statusOf(row)==='online' ? 'bg-emerald-500 animate-pulse' : statusOf(row)==='on_trip' ? 'bg-amber-500 animate-pulse' : 'bg-neutral-500'"></span>
-            {{ statusOf(row) === 'on_trip' ? (row.connectionStatus === 'disconnected' ? 'On Trip ? Connection Lost' : 'On Trip') : statusOf(row) === 'online' ? (row.connectionStatus === 'disconnected' ? 'Reconnecting / Connection Lost' : 'Online') : 'Offline' }}
+            {{ statusOf(row) === 'on_trip' ? (row.connectionStatus === 'disconnected' ? 'ON TRIP (Connection Lost)' : 'ON TRIP') : statusOf(row) === 'online' ? (row.connectionStatus === 'disconnected' ? 'ONLINE (Reconnecting)' : 'ONLINE') : 'OFFLINE' }}
           </span>
           <div v-if="row.activeTripId" class="text-[10px] text-neutral-500 dark:text-neutral-400">Trip: {{ row.activeTripId }}</div>
+          <div v-if="statusOf(row) === 'on_trip'" class="w-28">
+            <div class="flex items-center justify-between text-[10px] text-neutral-500 mb-0.5">
+              <span>Progress</span>
+              <span class="font-semibold text-neutral-700 dark:text-neutral-200">{{ row.activeTripProgressPct ?? 0 }}%</span>
+            </div>
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700">
+              <div class="h-full rounded-full bg-amber-500" :style="{ width: Math.max(0, Math.min(100, Number(row.activeTripProgressPct ?? 0))) + '%' }"></div>
+            </div>
+          </div>
         </div>
       </template>
 
@@ -500,7 +513,10 @@ onBeforeUnmount(() => {
 
       <template #cell-location="{ row }">
         <div class="text-xs text-neutral-800 dark:text-neutral-200">
-          <template v-if="getDriverLatLng(row)">
+          <template v-if="statusOf(row) === 'on_trip'">
+            <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">Hidden during trip</span>
+          </template>
+          <template v-else-if="getDriverLatLng(row)">
             <div class="font-mono">{{ getDriverLatLng(row).lat.toFixed(5) }}, {{ getDriverLatLng(row).lng.toFixed(5) }}</div>
             <div class="text-[11px] text-neutral-500">Acc: {{ getDriverLatLng(row).accuracy != null ? Number(getDriverLatLng(row).accuracy).toFixed(0) + 'm' : '-' }}</div>
           </template>
@@ -521,11 +537,11 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
-          :disabled="!getDriverLatLng(row)"
+          :disabled="!getDriverLatLng(row) || statusOf(row) === 'on_trip'"
           @click.stop="mapDriver = row"
         >
           <MapPin class="h-3.5 w-3.5" />
-          View
+          {{ statusOf(row) === 'on_trip' ? 'Hidden' : 'View' }}
         </button>
       </template>
 

@@ -31,7 +31,7 @@ class DriverLocationController extends Controller
         $status = strtolower((string) $driver->availability);
         $onTrip = \App\Models\Ride::query()
             ->where('driver_id', $driver->id)
-            ->whereIn('status', ['accepted', 'in_progress'])
+            ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
             ->exists();
         if ($onTrip || $status === 'busy' || $driver->active_trip_id) {
             return response()->json([

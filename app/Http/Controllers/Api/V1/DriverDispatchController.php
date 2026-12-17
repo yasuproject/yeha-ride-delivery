@@ -52,7 +52,55 @@ class DriverDispatchController extends Controller
 
     public function cancel(Request $request, string $rideId): JsonResponse
     {
-        return $this->rejectOffer($request, $rideId);
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($rideId) {
+            $ride = \App\Models\Ride::query()->lockForUpdate()->find($rideId);
+            if (! $ride) {
+                return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
+            }
+            if (in_array($ride->status, ['completed', 'cancelled'], true)) {
+                return response()->json(['ok' => true, 'data' => $ride->fresh()->toApiArray(), 'duplicate' => true]);
+            }
+            if ($ride->status === 'in_progress') {
+                return response()->json(['ok' => false, 'message' => 'An in-progress trip cannot be cancelled from dispatch.'], 409);
+            }
+
+            $previousStatus = $ride->status;
+            $assignedDriverId = $ride->driver_id;
+            $ride->status = 'cancelled';
+            $timeline = is_array($ride->timeline) ? $ride->timeline : [];
+            $timeline[] = ['status' => 'cancelled', 'timestamp' => now()->toISOString(), 'actor' => 'dispatch', 'from' => $previousStatus];
+            $ride->timeline = $timeline;
+            $ride->save();
+
+            \Illuminate\Support\Facades\DB::table('dispatch_offers')->where('ride_id', $ride->id)->whereIn('status', ['pending'])->update([
+                'status' => 'expired',
+                'responded_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            if ($assignedDriverId) {
+                $driver = \App\Models\Driver::find($assignedDriverId);
+                if ($driver) {
+                    $hasOther = \App\Models\Ride::query()->where('driver_id', $driver->id)
+                        ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
+                        ->where('id', '!=', $ride->id)->exists();
+                    if (! $hasOther) {
+                        $driver->active_trip_id = null;
+                        if ($driver->availability !== 'offline') {
+                            $driver->availability = 'online';
+                            $driver->connection_status = 'connected';
+                        }
+                        $driver->save();
+                    }
+                }
+                app(\App\Services\AblyService::class)->publishTo('driver:' . $assignedDriverId, 'trip.cancelled', ['rideId' => $ride->id, 'status' => $ride->status]);
+            }
+
+            app(\App\Services\AblyService::class)->publish('dispatch.cancelled', ['rideId' => $ride->id, 'status' => $ride->status]);
+            try { $this->offerService->notifyDriverOfferCancelled($ride); } catch (\Throwable $e) { report($e); }
+
+            return response()->json(['ok' => true, 'data' => $ride->fresh()->toApiArray()]);
+        });
     }
 
     public function getOffers(Request $request): JsonResponse
