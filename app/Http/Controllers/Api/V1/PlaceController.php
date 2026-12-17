@@ -78,15 +78,61 @@ class PlaceController extends Controller
         $byDistance = $lat !== null && $lng !== null && ! empty($data['near']);
 
         if ($byDistance) {
-            if (isset($data['radius_km'])) {
-                // Coarse bounding box first so the database never has to scan
-                // the whole table for a nearby lookup.
-                $radius = (float) $data['radius_km'];
-                $latDelta = $radius / 111.0;
-                $cos = cos(deg2rad($lat));
-                $lngDelta = $cos > 0.00001 ? $radius / (111.0 * $cos) : 180.0;
-                $query->whereBetween('latitude', [$lat - $latDelta, $lat + $latDelta])
-                    ->whereBetween('longitude', [$lng - $lngDelta, $lng + $lngDelta]);
+            // Coarse bounding box limits candidates before exact Haversine ranking.
+            $radius = isset($data['radius_km']) ? (float) $data['radius_km'] : 500.0;
+            $latDelta = $radius / 111.0;
+            $cos = cos(deg2rad($lat));
+            $lngDelta = $cos > 0.00001 ? $radius / (111.0 * $cos) : 180.0;
+            $query->whereBetween('latitude', [$lat - $latDelta, $lat + $latDelta])
+                ->whereBetween('longitude', [$lng - $lngDelta, $lng + $lngDelta]);
+
+            if ($term === '') {
+                $candidates = $query->get();
+                $ranked = $candidates
+                    ->map(function (Place $place) use ($lat, $lng) {
+                        return [
+                            'place' => $place,
+                            'distance_km' => self::distanceBetween(
+                                $lat,
+                                $lng,
+                                (float) $place->latitude,
+                                (float) $place->longitude,
+                            ),
+                        ];
+                    })
+                    ->filter(fn (array $entry): bool => $entry['distance_km'] <= $radius)
+                    ->sortBy('distance_km')
+                    ->values();
+
+                $total = $ranked->count();
+                $offset = ($page - 1) * $perPage;
+                $pageItems = $ranked->slice($offset, $perPage)
+                    ->pluck('place')
+                    ->values();
+
+                $paginator = new LengthAwarePaginator(
+                    $pageItems,
+                    $total,
+                    $perPage,
+                    $page,
+                    ['path' => $request->url(), 'query' => $request->query()],
+                );
+
+                $items = $this->serializePlaces(
+                    collect($paginator->items()),
+                    $lat,
+                    $lng,
+                );
+
+                return response()->json([
+                    'data' => $items,
+                    'meta' => [
+                        'total' => $paginator->total(),
+                        'page' => $paginator->currentPage(),
+                        'perPage' => $paginator->perPage(),
+                        'lastPage' => max(1, $paginator->lastPage()),
+                    ],
+                ]);
             }
 
             // Planar squared distance is accurate enough to rank places within
