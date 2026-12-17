@@ -248,11 +248,11 @@ class DriverTripController extends Controller
             ]);
         }
 
-        if (! in_array($ride->status, ['arrived', 'waiting_for_passenger'], true)) {
+        if (! in_array($ride->status, ['accepted', 'driver_arriving', 'arrived', 'waiting_for_passenger'], true)) {
             return response()->json([
                 'ok' => false,
                 'code' => 'INVALID_TRIP_STATE',
-                'message' => 'You can start the trip only after arriving at pickup and confirming the passenger is in the vehicle.',
+                'message' => 'This trip cannot be started in its current state.',
             ], 409);
         }
 
