@@ -312,7 +312,12 @@ const submitBooking = async () => {
     loadStats();
     startBookingStatusPolling(res.data?.id);
   } catch (e) {
-    bookingError.value = e.response?.data?.message || e.message || 'Booking failed. Please try again.';
+    const d = e.response?.data;
+    const parts = [d?.message || e.message || 'Booking failed. Please try again.'];
+    if (e.response?.status) parts.push(`(HTTP ${e.response.status})`);
+    if (d?.exception) parts.push(String(d.exception));
+    if (d?.error && typeof d.error === 'string') parts.push(d.error);
+    bookingError.value = parts.filter(Boolean).join(' ');
     console.error(e);
   } finally {
     bookingLoading.value = false;
