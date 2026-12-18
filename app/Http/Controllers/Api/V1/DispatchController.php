@@ -301,8 +301,10 @@ class DispatchController extends Controller
         $offered = array_flip($offeredIds);
 
         $drivers = \App\Models\Driver::query()
-            ->where('is_active', true)
             ->whereIn('availability', ['online', 'on_trip'])
+            ->where(function ($q) {
+                $q->whereNull('verification_status')->orWhere('verification_status', 'approved');
+            })
             ->when(!empty($ride->company_id), fn($qb) => $qb->where('company_id', $ride->company_id))
             ->get();
 
