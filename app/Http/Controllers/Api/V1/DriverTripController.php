@@ -527,6 +527,11 @@ class DriverTripController extends Controller
         // multiple of the planned road distance (protects against tampering).
         $planned = max(0.1, (float) $ride->distance_km);
         $distanceKm = round((float) $data['distanceKm'], 2);
+        // Dispatch/manual trips may have no GPS samples (0 km). Fall back to the
+        // planned/quoted distance so fare calculation matches driver-started trips.
+        if ($distanceKm <= 0 && (float) $ride->distance_km > 0) {
+            $distanceKm = round((float) $ride->distance_km, 2);
+        }
         if ($distanceKm > $planned * 4 + 40) {
             $distanceKm = round($planned * 4 + 40, 2);
         }
@@ -541,11 +546,29 @@ class DriverTripController extends Controller
                 $durationSec = $wall;
             }
         }
+        $plannedDurationSec = max(0, (int) ($ride->duration_min ?? 0)) * 60;
+        if ($durationSec <= 1 && $plannedDurationSec > 0) {
+            $durationSec = $plannedDurationSec;
+        }
         $durationMin = max(1, (int) round($durationSec / 60));
 
         $companyId = $ride->company_id ?: (string) Company::query()->orderBy('id')->value('id');
         $config = $this->fareConfig($ride->fare_category, $companyId);
         $breakdown = FareCalculator::breakdown($distanceKm, $durationMin, $config);
+
+        // If dispatch booking already has an agreed fare and we have no measured
+        // distance, keep the agreed fare to avoid a zero/incorrect recalculation.
+        $agreedFare = (float) ($ride->fare_amount ?? 0);
+        if ($agreedFare > 0 && (float) ($data['distanceKm'] ?? 0) <= 0 && (float) $ride->distance_km <= 0) {
+            $commissionPercent = (float) ($breakdown['commissionPercent'] ?? 15);
+            $commission = round($agreedFare * $commissionPercent / 100, 2);
+            $breakdown['fareAmount'] = round($agreedFare, 2);
+            $breakdown['commissionAmount'] = $commission;
+            $breakdown['driverEarnings'] = round($agreedFare - $commission, 2);
+            $breakdown['subtotal'] = $breakdown['fareAmount'];
+            $breakdown['distanceKm'] = $distanceKm;
+            $breakdown['durationMin'] = $durationMin;
+        }
 
         DB::transaction(function () use ($ride, $distanceKm, $durationSec, $breakdown, $data) {
             $ride->status = 'completed';
