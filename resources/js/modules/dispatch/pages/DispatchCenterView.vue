@@ -4,6 +4,7 @@ import { Search, User, Phone, MapPin, Navigation, Calculator, CheckCircle2, Aler
 import { dispatchService } from '../services/dispatchService';
 import { placeService } from '@/modules/places/services/placeService';
 import LeafletMap from '@/components/maps/LeafletMap.vue';
+import { realtimeService } from '@/services/realtime';
 
 // --- Passenger State ---
 const localPhone = ref('');
