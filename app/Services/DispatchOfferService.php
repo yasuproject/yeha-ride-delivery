@@ -472,8 +472,10 @@ class DispatchOfferService
                 'body' => $pickupName . ' → ' . $destinationName,
                 'pickupName' => $pickupName,
                 'destinationName' => $destinationName,
+                'passengerName' => (string) ($ride->passenger_name ?? ''),
                 'fareAmount' => (string) ($ride->fare_amount ?? ''),
                 'distanceToPickupKm' => (string) round((float) $offer->distance_km, 2),
+                'distanceKm' => (string) ($ride->distance_km ?? ''),
                 'expiresAt' => $offer->expires_at?->toIso8601String() ?? '',
             ]);
         } catch (Throwable $e) {
