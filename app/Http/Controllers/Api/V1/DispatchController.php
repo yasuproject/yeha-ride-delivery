@@ -302,14 +302,14 @@ class DispatchController extends Controller
 
         $drivers = \App\Models\Driver::query()
             ->whereIn('availability', ['online', 'on_trip'])
-            ->where(function ($q) {
-                $q->whereNull('verification_status')->orWhere('verification_status', 'approved');
+            ->where(function ($qb) {
+                $qb->whereNull('verification_status')->orWhere('verification_status', 'approved');
             })
             ->when(!empty($ride->company_id), fn($qb) => $qb->where('company_id', $ride->company_id))
             ->get();
 
         $driverIds = $drivers->pluck('id')->all();
-        $activeTrips = \App\Models\Ride::query()
+        $activeTrips = empty($driverIds) ? collect() : \App\Models\Ride::query()
             ->whereIn('driver_id', $driverIds)
             ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
             ->orderByDesc('updated_at')
@@ -319,10 +319,13 @@ class DispatchController extends Controller
 
         $items = [];
         foreach ($drivers as $driver) {
-            $dist = \App\Services\FareCalculator::straightLineKm(
-                $pickup['lat'], $pickup['lng'], (float) $driver->lat, (float) $driver->lng
-            );
-            if ($radiusKm !== null && $radiusKm > 0 && $dist > $radiusKm) continue;
+            $loc = is_array($driver->location) ? $driver->location : [];
+            $dlat = isset($loc['lat']) ? (float) $loc['lat'] : null;
+            $dlng = isset($loc['lng']) ? (float) $loc['lng'] : null;
+            $dist = ($dlat !== null && $dlng !== null)
+                ? \App\Services\FareCalculator::straightLineKm($pickup, ['lat' => $dlat, 'lng' => $dlng])
+                : null;
+            if ($radiusKm !== null && $radiusKm > 0 && $dist !== null && $dist > $radiusKm) continue;
             $hay = strtolower(trim(($driver->name ?? '').' '.($driver->phone ?? '').' '.($driver->plate_number ?? '')));
             if ($q !== '' && !str_contains($hay, strtolower($q))) continue;
 
@@ -347,7 +350,7 @@ class DispatchController extends Controller
                 'plate' => $driver->plate_number,
                 'rating' => isset($driver->rating) ? (float) $driver->rating : null,
                 'avatarUrl' => $driver->avatar_url,
-                'distanceToPickupKm' => round((float) $dist, 2),
+                'distanceToPickupKm' => $dist !== null ? round((float) $dist, 2) : null,
                 'status' => $driver->availability ?: 'offline',
                 'online' => ($driver->availability === 'online'),
                 'onTrip' => ($driver->availability === 'on_trip'),
