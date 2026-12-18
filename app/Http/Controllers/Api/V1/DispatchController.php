@@ -301,11 +301,13 @@ class DispatchController extends Controller
         $offered = array_flip($offeredIds);
 
         $drivers = \App\Models\Driver::query()
+            ->select(['id','name','phone','plate_number','rating','avatar_url','availability','verification_status','company_id','location','last_location_at','active_trip_id'])
             ->whereIn('availability', ['online', 'on_trip'])
             ->where(function ($qb) {
                 $qb->whereNull('verification_status')->orWhere('verification_status', 'approved');
             })
             ->when(!empty($ride->company_id), fn($qb) => $qb->where('company_id', $ride->company_id))
+            ->limit(200)
             ->get();
 
         $driverIds = $drivers->pluck('id')->all();
@@ -366,7 +368,9 @@ class DispatchController extends Controller
             // eligible/online first, then on_trip, then distance
             $ra = $a['eligible'] ? 0 : ($a['online'] ? 1 : 2);
             $rb = $b['eligible'] ? 0 : ($b['online'] ? 1 : 2);
-            return $ra !== $rb ? $ra <=> $rb : ($a['distanceToPickupKm'] <=> $b['distanceToPickupKm']);
+            $da = $a['distanceToPickupKm'] ?? 999999;
+            $db = $b['distanceToPickupKm'] ?? 999999;
+            return $ra !== $rb ? $ra <=> $rb : ($da <=> $db);
         });
         return $items;
     }
@@ -452,48 +456,50 @@ class DispatchController extends Controller
     public function getStats(Request $request): JsonResponse
     {
         $tenantId = $this->tenantId($request);
-        $query = Ride::query();
-        if ($tenantId) {
-            $query->where('company_id', $tenantId);
-        }
+        $cache = app(\App\Services\YehaCacheService::class);
+        $key = $cache->dashboardStatsKey($tenantId);
+        $stats = $cache->remember($key, $cache->ttl('dashboard_stats_ttl'), function () use ($tenantId) {
+            $query = Ride::query();
+            if ($tenantId) {
+                $query->where('company_id', $tenantId);
+            }
 
-        $driverBase = Driver::query()->when($tenantId, fn($q) => $q->where('company_id', $tenantId));
-        $stats = [
-            'active' => (clone $query)->whereIn('status', ['searching', 'accepted', 'driver_arriving', 'arrived', 'in_progress'])->count(),
-            'searching' => (clone $query)->where('status', 'searching')->count(),
-            'completedToday' => (clone $query)->where('status', 'completed')->where('created_at', '>=', now()->startOfDay())->count(),
-            'driversOnline' => (clone $driverBase)->where('availability', 'online')->count(),
-            'driversOnTrip' => (clone $driverBase)->where('availability', 'on_trip')->count(),
-            'driversOffline' => (clone $driverBase)->where(function($q){ $q->whereNull('availability')->orWhere('availability', 'offline'); })->count(),
-        ];
+            $driverBase = Driver::query()->when($tenantId, fn($q) => $q->where('company_id', $tenantId));
+            return [
+                'active' => (clone $query)->whereIn('status', ['searching', 'accepted', 'driver_arriving', 'arrived', 'in_progress'])->count(),
+                'searching' => (clone $query)->where('status', 'searching')->count(),
+                'completedToday' => (clone $query)->where('status', 'completed')->where('created_at', '>=', now()->startOfDay())->count(),
+                'driversOnline' => (clone $driverBase)->where('availability', 'online')->count(),
+                'driversOnTrip' => (clone $driverBase)->where('availability', 'on_trip')->count(),
+                'driversOffline' => (clone $driverBase)->where(function($q){ $q->whereNull('availability')->orWhere('availability', 'offline'); })->count(),
+            ];
+        });
 
         return response()->json(['data' => $stats]);
     }
 
     private function resolveFareConfig(?string $category, ?string $companyId): array
     {
-        $query = FareSetting::query()->where('is_active', true);
+        $category = $category ?: 'ride_standard';
+        $cache = app(\App\Services\YehaCacheService::class);
+        $key = $cache->fareSettingsKey($companyId, $category);
+        return $cache->remember($key, $cache->ttl('fare_settings_ttl'), function () use ($category) {
+            $query = FareSetting::query()->where('is_active', true)->where('category', $category);
+            $setting = $query->first() ?: FareSetting::where('is_active', true)->first();
 
-        if ($category) {
-            $query->where('category', $category);
-        } else {
-            $query->where('category', 'ride_standard');
-        }
+            if (! $setting) {
+                return [
+                    'baseFare' => 130,
+                    'perKm' => 40,
+                    'perMinute' => 3,
+                    'minimumFare' => 130,
+                    'commissionPercent' => 15,
+                    'currency' => 'ETB',
+                ];
+            }
 
-        $setting = $query->first() ?: FareSetting::where('is_active', true)->first();
-
-        if (! $setting) {
-            return [
-                'baseFare' => 130,
-                'perKm' => 40,
-                'perMinute' => 3,
-                'minimumFare' => 130,
-                'commissionPercent' => 15,
-                'currency' => 'ETB',
-            ];
-        }
-
-        return $setting->toFareConfig();
+            return $setting->toFareConfig();
+        });
     }
 
     private function generateReference(): string

@@ -86,7 +86,9 @@ class DispatchOfferService
 
         $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)->pluck('driver_id')->toArray();
 
-        $query = Driver::where('company_id', $ride->company_id)
+        $query = Driver::query()
+            ->select(['id','name','phone','plate_number','company_id','availability','active_trip_id','location','last_location_at','verification_status','wallet_balance','service_types'])
+            ->where('company_id', $ride->company_id)
             ->where('availability', 'online')
             ->whereNull('active_trip_id')
             ->whereNotNull('location')

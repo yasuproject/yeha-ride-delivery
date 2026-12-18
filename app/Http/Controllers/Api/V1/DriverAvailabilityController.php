@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Models\Ride;
 use App\Services\AblyService;
+use App\Services\YehaCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -157,6 +158,7 @@ class DriverAvailabilityController extends Controller
         $payload = $this->payload($result['driver'], $ably);
         $this->publish($ably, $result['driver'], $payload, 'availability.changed');
         $this->publish($ably, $result['driver'], $payload, $result['driver']->availability === 'online' ? 'driver.online' : 'driver.offline');
+        try { app(YehaCacheService::class)->cacheDriverState($result['driver']); app(YehaCacheService::class)->invalidateDashboardStats($result['driver']->company_id); } catch (\Throwable $e) {}
 
         return response()->json(['data' => $payload]);
     }
@@ -234,6 +236,8 @@ class DriverAvailabilityController extends Controller
                 $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
             }
         } catch (\Throwable $e) { report($e); }
+
+        try { if ($fresh) { app(YehaCacheService::class)->cacheDriverState($fresh); if ($result['changed']) app(YehaCacheService::class)->invalidateDashboardStats($fresh->company_id); } } catch (\Throwable $e) {}
 
         return response()->json(['data' => $payload]);
     }

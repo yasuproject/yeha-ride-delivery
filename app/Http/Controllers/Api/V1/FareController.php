@@ -101,6 +101,7 @@ class FareController extends Controller
             $setting->{$column} = $data[$input];
         }
         $setting->save();
+        try { $c = app(\App\Services\YehaCacheService::class); $c->forget($c->fareSettingsKey(null, $setting->category)); $c->forget($c->fareSettingsKey($setting->company_id ?? null, $setting->category)); } catch (\Throwable $e) {}
 
         return response()->json(['data' => $this->serialize($setting->fresh())]);
     }
