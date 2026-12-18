@@ -154,6 +154,21 @@ class DriverDispatchController extends Controller
         try {
             $losingDriverIds = [];
             $ride = DB::transaction(function () use ($driver, $rideId, &$losingDriverIds) {
+                $lockedDriver = Driver::whereKey($driver->id)->lockForUpdate()->firstOrFail();
+                $hasActiveTrip = $lockedDriver->active_trip_id ||
+                    Ride::where('driver_id', $lockedDriver->id)
+                        ->whereIn('status', [
+                            'accepted',
+                            'driver_arriving',
+                            'arrived',
+                            'waiting_for_passenger',
+                            'in_progress',
+                        ])
+                        ->exists();
+                if ($hasActiveTrip) {
+                    throw new RuntimeException('Driver already has an active trip.');
+                }
+
                 $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
 
                 if ($ride->status !== 'searching') {
@@ -215,13 +230,13 @@ class DriverDispatchController extends Controller
                 $ride->save();
 
                 // Update driver state
-                $driver->availability = 'busy';
-                $driver->connection_status = 'connected';
-                $driver->active_trip_id = $ride->id;
-                $driver->last_heartbeat_at = now();
-                $driver->last_seen_at = now();
-                $driver->offline_reason = null;
-                $driver->save();
+                $lockedDriver->availability = 'busy';
+                $lockedDriver->connection_status = 'connected';
+                $lockedDriver->active_trip_id = $ride->id;
+                $lockedDriver->last_heartbeat_at = now();
+                $lockedDriver->last_seen_at = now();
+                $lockedDriver->offline_reason = null;
+                $lockedDriver->save();
 
                 return $ride;
             });
