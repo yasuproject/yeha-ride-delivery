@@ -296,14 +296,14 @@ class DispatchController extends Controller
         $pickup = ['lat' => (float) $ride->pickup_lat, 'lng' => (float) $ride->pickup_lng];
         $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
         $offeredIds = \App\Models\DispatchOffer::where('ride_id', $ride->id)
-            ->whereIn('status', [\App\Models\DispatchOffer::STATUS_PENDING, \App\Models\DispatchOffer::STATUS_ACCEPTED])
+            ->whereIn('status', ['pending', 'accepted'])
             ->pluck('driver_id')->all();
         $offered = array_flip($offeredIds);
 
         $drivers = \App\Models\Driver::query()
             ->where('is_active', true)
             ->whereIn('availability', ['online', 'on_trip'])
-            ->when(!empty($ride->tenant_id), fn($qb) => $qb->where('tenant_id', $ride->tenant_id))
+            ->when(!empty($ride->company_id), fn($qb) => $qb->where('company_id', $ride->company_id))
             ->get();
 
         $driverIds = $drivers->pluck('id')->all();
