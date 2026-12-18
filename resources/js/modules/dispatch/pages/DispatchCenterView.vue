@@ -551,7 +551,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="grid lg:grid-cols-12 gap-6">
+    <div class="grid lg:grid-cols-12 gap-6 min-h-[70vh]">
       <!-- Left: Booking Form -->
       <div class="lg:col-span-5 space-y-6">
 
