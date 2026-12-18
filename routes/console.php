@@ -15,3 +15,5 @@ Artisan::command('inspire', function () {
 Schedule::call(function () {
     app(DispatchOfferService::class)->expireStaleOffers();
 })->everyMinute()->name('dispatch.expire-stale-offers');
+
+Schedule::command('yeha:housekeeping --days=14')->dailyAt('03:10')->name('yeha.housekeeping');

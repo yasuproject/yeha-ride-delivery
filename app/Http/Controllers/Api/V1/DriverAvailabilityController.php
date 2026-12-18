@@ -233,7 +233,13 @@ class DriverAvailabilityController extends Controller
                     $this->publish($ably, $fresh, $payload, 'availability.changed');
                     $this->publish($ably, $fresh, $payload, $result['recovered'] ? 'driver.online' : 'driver.offline');
                 }
-                $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
+                $cache = app(YehaCacheService::class);
+                $hbKey = $cache->key('driver:'.$fresh->id.':hbpub');
+                $last = $cache->get($hbKey);
+                if (!$last) {
+                    $this->publish($ably, $fresh, $payload, 'driver.heartbeat');
+                    $cache->put($hbKey, 1, 10); // throttle heartbeat realtime publish
+                }
             }
         } catch (\Throwable $e) { report($e); }
 
@@ -318,16 +324,29 @@ class DriverAvailabilityController extends Controller
     {
         $location = is_array($driver->location) ? $driver->location : [];
         if (isset($data['lat'], $data['lng'])) {
-            $location = array_merge($location, [
-                'lat' => (float) $data['lat'],
-                'lng' => (float) $data['lng'],
+            $newLat = (float) $data['lat'];
+            $newLng = (float) $data['lng'];
+            $oldLat = isset($location['lat']) ? (float) $location['lat'] : null;
+            $oldLng = isset($location['lng']) ? (float) $location['lng'] : null;
+            $movedMeters = ($oldLat !== null && $oldLng !== null)
+                ? \App\Services\FareCalculator::straightLineKm(['lat'=>$oldLat,'lng'=>$oldLng], ['lat'=>$newLat,'lng'=>$newLng]) * 1000
+                : 999999;
+            $lastLocAt = $driver->last_location_at;
+            $secondsSince = $lastLocAt ? now()->diffInSeconds($lastLocAt) : 999999;
+            $shouldPersistLocation = $movedMeters >= 30 || $secondsSince >= 15 || $oldLat === null;
+
+            $merged = array_merge($location, [
+                'lat' => $newLat,
+                'lng' => $newLng,
                 'accuracyM' => $data['accuracyM'] ?? ($location['accuracyM'] ?? null),
                 'heading' => $data['heading'] ?? ($location['heading'] ?? null),
                 'speedKph' => $data['speedKph'] ?? ($location['speedKph'] ?? null),
                 'capturedAt' => now()->toISOString(),
             ]);
-            $driver->location = $location;
-            $driver->last_location_at = now();
+            $driver->location = $merged;
+            if ($shouldPersistLocation) {
+                $driver->last_location_at = now();
+            }
         }
     }
 
