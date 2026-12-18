@@ -80,6 +80,7 @@ class DriverAvailabilityController extends Controller
         $clientId = 'admin:' . ($user?->id ?? 'dashboard');
         $capability = [
             $ably->prefix() . ':drivers' => ['subscribe', 'presence'],
+            $ably->prefix() . ':dispatch' => ['subscribe', 'presence'],
             $ably->prefix() . ':driver:*' => ['subscribe', 'presence'],
         ];
         return response()->json([
@@ -88,6 +89,7 @@ class DriverAvailabilityController extends Controller
                 'clientId' => $clientId,
                 'channels' => [
                     'drivers' => $ably->prefix() . ':drivers',
+                    'dispatch' => $ably->prefix() . ':dispatch',
                 ],
             ],
         ]);

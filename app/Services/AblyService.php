@@ -109,6 +109,7 @@ class AblyService
             'channelPrefix' => $this->prefix(),
             'channels' => [
                 'drivers' => $this->prefix() . ':drivers',
+                'dispatch' => $this->prefix() . ':dispatch',
             ],
             'tokenTtlSeconds' => (int) config('services.ably.token_ttl_seconds', 3600),
             'heartbeatIntervalSeconds' => (int) config('services.ably.heartbeat_interval_seconds', 30),
