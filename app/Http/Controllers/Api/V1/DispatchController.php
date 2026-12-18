@@ -221,8 +221,8 @@ class DispatchController extends Controller
     }
 
     /**
-     * Online nearby drivers eligible for this ride (dispatcher dialog list).
-     * Drivers who already received an offer for the ride are excluded.
+     * Nearby drivers for dispatch dialog (online + on-trip) with live status/progress.
+     * Supports radius_km filter (0.5,1,3,6,8 or null/all) and q search.
      */
     public function nearbyDrivers(Request $request, string $rideId): JsonResponse
     {
@@ -233,12 +233,16 @@ class DispatchController extends Controller
             return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
         }
 
+        $radiusKm = $request->query('radius_km');
+        $radiusKm = ($radiusKm === null || $radiusKm === '' || $radiusKm === 'all') ? null : (float) $radiusKm;
+        $q = trim((string) $request->query('q', ''));
+
         return response()->json([
             'data' => [
                 'rideId' => $ride->id,
                 'reference' => $ride->reference,
                 'status' => $ride->status,
-                'drivers' => $this->nearbyDriverList($ride),
+                'drivers' => $this->nearbyDriverList($ride, $radiusKm, $q),
             ],
         ]);
     }
@@ -283,24 +287,83 @@ class DispatchController extends Controller
 
     /**
      * Serializable nearby-driver list for the Dispatch Center dialog.
+     * Includes online (eligible) + on_trip drivers for real-time visibility.
      *
      * @return array<int, array<string,mixed>>
      */
-    protected function nearbyDriverList(Ride $ride): array
+    protected function nearbyDriverList(Ride $ride, ?float $radiusKm = null, string $q = ''): array
     {
-        return array_map(function (array $entry) {
-            $driver = $entry['driver'];
+        $pickup = ['lat' => (float) $ride->pickup_lat, 'lng' => (float) $ride->pickup_lng];
+        $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
+        $offeredIds = \App\Models\DispatchOffer::where('ride_id', $ride->id)
+            ->whereIn('status', [\App\Models\DispatchOffer::STATUS_PENDING, \App\Models\DispatchOffer::STATUS_ACCEPTED])
+            ->pluck('driver_id')->all();
+        $offered = array_flip($offeredIds);
 
-            return [
+        $drivers = \App\Models\Driver::query()
+            ->where('is_active', true)
+            ->whereIn('availability', ['online', 'on_trip'])
+            ->when(!empty($ride->tenant_id), fn($qb) => $qb->where('tenant_id', $ride->tenant_id))
+            ->get();
+
+        $driverIds = $drivers->pluck('id')->all();
+        $activeTrips = \App\Models\Ride::query()
+            ->whereIn('driver_id', $driverIds)
+            ->whereIn('status', ['accepted','driver_arriving','arrived','waiting_for_passenger','in_progress'])
+            ->orderByDesc('updated_at')
+            ->get()
+            ->groupBy('driver_id')
+            ->map(fn($g) => $g->first());
+
+        $items = [];
+        foreach ($drivers as $driver) {
+            $dist = \App\Services\FareCalculator::straightLineKm(
+                $pickup['lat'], $pickup['lng'], (float) $driver->lat, (float) $driver->lng
+            );
+            if ($radiusKm !== null && $radiusKm > 0 && $dist > $radiusKm) continue;
+            $hay = strtolower(trim(($driver->name ?? '').' '.($driver->phone ?? '').' '.($driver->plate_number ?? '')));
+            if ($q !== '' && !str_contains($hay, strtolower($q))) continue;
+
+            $activeTrip = $activeTrips->get($driver->id);
+            $progressPct = null;
+            if ($activeTrip) {
+                $planned = (float) ($activeTrip->distance_km ?? 0);
+                $actual = (float) ($activeTrip->actual_distance_km ?? 0);
+                if ($planned > 0 && $actual > 0) $progressPct = max(0, min(99, (int) round(($actual / $planned) * 100)));
+                elseif (!empty($activeTrip->started_at)) {
+                    $elapsed = max(0, now()->diffInMinutes($activeTrip->started_at));
+                    $progressPct = max(0, min(99, (int) round(($elapsed / max(1, (int) ($activeTrip->duration_min ?: 15))) * 100)));
+                } else $progressPct = 0;
+                if (($activeTrip->status ?? '') === 'completed') $progressPct = 100;
+            }
+
+            $isEligible = $eligible->has($driver->id) && !isset($offered[$driver->id]);
+            $items[] = [
                 'id' => $driver->id,
                 'name' => $driver->name,
                 'phone' => $driver->phone,
                 'plate' => $driver->plate_number,
                 'rating' => isset($driver->rating) ? (float) $driver->rating : null,
                 'avatarUrl' => $driver->avatar_url,
-                'distanceToPickupKm' => round((float) $entry['distance'], 2),
+                'distanceToPickupKm' => round((float) $dist, 2),
+                'status' => $driver->availability ?: 'offline',
+                'online' => ($driver->availability === 'online'),
+                'onTrip' => ($driver->availability === 'on_trip'),
+                'tripProgressPct' => $progressPct,
+                'activeTripStatus' => $activeTrip->status ?? null,
+                'activeTripReference' => $activeTrip->reference ?? null,
+                'eligible' => $isEligible,
+                'alreadyOffered' => isset($offered[$driver->id]),
             ];
-        }, $this->offerService->eligibleDrivers($ride));
+        }
+
+        usort($items, function($a,$b){
+            // eligible/online first, then on_trip, then distance
+            $ra = $a['eligible'] ? 0 : ($a['online'] ? 1 : 2);
+            $rb = $b['eligible'] ? 0 : ($b['online'] ? 1 : 2);
+            return $ra !== $rb ? $ra <=> $rb : ($a['distanceToPickupKm'] <=> $b['distanceToPickupKm']);
+        });
+        return $items;
     }
 
     /**
@@ -389,11 +452,14 @@ class DispatchController extends Controller
             $query->where('company_id', $tenantId);
         }
 
+        $driverBase = Driver::query()->when($tenantId, fn($q) => $q->where('company_id', $tenantId));
         $stats = [
             'active' => (clone $query)->whereIn('status', ['searching', 'accepted', 'driver_arriving', 'arrived', 'in_progress'])->count(),
             'searching' => (clone $query)->where('status', 'searching')->count(),
             'completedToday' => (clone $query)->where('status', 'completed')->where('created_at', '>=', now()->startOfDay())->count(),
-            'driversOnline' => Driver::where('availability', 'online')->when($tenantId, fn($q) => $q->where('company_id', $tenantId))->count(),
+            'driversOnline' => (clone $driverBase)->where('availability', 'online')->count(),
+            'driversOnTrip' => (clone $driverBase)->where('availability', 'on_trip')->count(),
+            'driversOffline' => (clone $driverBase)->where(function($q){ $q->whereNull('availability')->orWhere('availability', 'offline'); })->count(),
         ];
 
         return response()->json(['data' => $stats]);

@@ -30,8 +30,8 @@ export const dispatchService = {
     return response.data?.data || null;
   },
 
-  async getNearbyDrivers(rideId) {
-    const response = await httpClient.get(`/dispatch/rides/${rideId}/drivers`);
+  async getNearbyDrivers(rideId, params = {}) {
+    const response = await httpClient.get(`/dispatch/rides/${rideId}/drivers`, { params });
     // Controller returns ['data' => ['rideId' => ..., 'drivers' => ...]],
     // so response.data already holds the drivers list — do not double-wrap.
     return response.data || null;
