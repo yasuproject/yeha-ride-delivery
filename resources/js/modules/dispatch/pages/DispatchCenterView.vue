@@ -903,7 +903,7 @@ onUnmounted(() => {
             </div>
             <div class="flex items-center gap-1.5 ml-auto">
               <button v-for="s in [{v:'all',l:'All'},{v:'online',l:'Online'},{v:'on_trip',l:'On trip'}]" :key="s.v"
-                      @click="driverStatusFilter = s.v"
+                      @click="driverStatusFilter = s.v; if(activeRide) refreshNearbyDrivers()"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
                       :class="driverStatusFilter===s.v ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'">
                 {{ s.l }}
