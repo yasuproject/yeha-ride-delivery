@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CompanyController;
@@ -186,6 +186,7 @@ Route::prefix('v1')->group(function () {
             Route::get('rides/{ride}/status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'rideStatus']);
             Route::get('rides/{ride}/drivers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers']);
             Route::post('rides/{ride}/offer', [\App\Http\Controllers\Api\V1\DispatchController::class, 'sendOffer']);
+            Route::post('rides/{ride}/offer-next', [\App\Http\Controllers\Api\V1\DispatchController::class, 'offerNext']);
             Route::get('stats', [\App\Http\Controllers\Api\V1\DispatchController::class, 'getStats']);
             Route::get('offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
             Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);

@@ -99,9 +99,11 @@ const nearbyDrivers = ref([]); // drivers from GET rides/{id}/drivers + booking 
 const driversLoading = ref(false);
 const sendingTo = ref(null); // driverId currently being sent to, or 'all'
 const dialogError = ref('');
-const driverRadiusKm = ref('all'); // '0.5','1','3','6','8','all'
+const driverRadiusKm = ref('3'); // default 3km
 const driverQuery = ref('');
 const driverStatusFilter = ref('all'); // all | online | on_trip
+const hideStaleDrivers = ref(false);
+const onlyGpsDrivers = ref(false);
 
 // --- Stats ---
 const stats = ref(null);
@@ -333,42 +335,50 @@ const stopBookingStatusPolling = () => {
   }
 };
 
+const loadBookingStatus = async (rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId) => {
+  if (!rideId) return null;
+  try {
+    const data = await dispatchService.getRideStatus(rideId);
+    if (!data) return null;
+    bookingStatus.value = data;
+    // Terminal states: accepted driver, or ride left the searching flow.
+    if (data.status === 'accepted' || data.driver || !['searching', 'pending'].includes(data.status)) {
+      stopBookingStatusPolling();
+      loadStats();
+    }
+    return data;
+  } catch (e) {
+    console.warn('Could not poll dispatch status', e);
+    return null;
+  }
+};
+
 const startBookingStatusPolling = (rideId) => {
   stopBookingStatusPolling();
   if (!rideId) return;
   bookingStatus.value = null;
-  const tick = async () => {
-    try {
-      const data = await dispatchService.getRideStatus(rideId);
-      if (!data) return;
-      bookingStatus.value = data;
-      // Terminal states: accepted driver, or ride left the searching flow.
-      if (data.status === 'accepted' || data.driver || !['searching', 'pending'].includes(data.status)) {
-        stopBookingStatusPolling();
-        loadStats();
-      }
-    } catch (e) {
-      console.warn('Could not poll dispatch status', e);
-    }
-  };
-  tick();
+  const tick = async () => { await loadBookingStatus(rideId); };
+  void tick();
   bookingStatusTimer = setInterval(tick, 4000);
 };
 
 // --- Driver Dialog Actions ---
-const refreshNearbyDrivers = async () => {
+const refreshNearbyDrivers = async ({ silent = false } = {}) => {
   const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
   if (!rideId) return;
-  driversLoading.value = true;
-  dialogError.value = '';
+  if (!silent) {
+    driversLoading.value = true;
+    dialogError.value = '';
+  }
   try {
     const params = { radius_km: driverRadiusKm.value, q: driverQuery.value || undefined, status: driverStatusFilter.value };
     const data = await dispatchService.getNearbyDrivers(rideId, params);
     nearbyDrivers.value = data?.drivers || [];
+    if (!silent) dialogError.value = '';
   } catch (e) {
-    dialogError.value = e.response?.data?.message || 'Could not refresh nearby drivers.';
+    if (!silent) dialogError.value = e.response?.data?.message || 'Could not refresh nearby drivers.';
   } finally {
-    driversLoading.value = false;
+    if (!silent) driversLoading.value = false;
   }
 };
 
@@ -407,16 +417,16 @@ const sendRequestToDriver = async (driver) => {
 const sendRequestToAll = async () => {
   const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
   if (!rideId || sendingTo.value) return;
+  const count = availableDriverCount.value;
+  if (!count) return;
+  const ok = window.confirm(`Send this trip request to ${count} online driver${count === 1 ? '' : 's'}?`);
+  if (!ok) return;
   sendingTo.value = 'all';
   dialogError.value = '';
   try {
     await dispatchService.sendOffer(rideId, { all: true });
-    bookingStatus.value = await dispatchService.getRideStatus(rideId);
-    try {
-      const params = { radius_km: driverRadiusKm.value, q: driverQuery.value || undefined, status: driverStatusFilter.value };
-      const data = await dispatchService.getNearbyDrivers(rideId, params);
-      nearbyDrivers.value = data?.drivers || [];
-    } catch (_) { /* keep current list; status poll is the source of truth */ }
+    await loadBookingStatus(rideId);
+    await refreshNearbyDrivers({ silent: true });
   } catch (e) {
     dialogError.value = e.response?.data?.message || 'Could not send request to all drivers.';
   } finally {
@@ -424,17 +434,114 @@ const sendRequestToAll = async () => {
   }
 };
 
+const autoDispatch = ref(false);
+const autoDispatchBusy = ref(false);
+const lastAutoOfferAt = ref(0);
+
+const cancelDispatchRide = async () => {
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId || sendingTo.value || autoDispatchBusy.value) return;
+  if (!window.confirm('Cancel this dispatch ride? Pending offers will be cancelled.')) return;
+  dialogError.value = '';
+  try {
+    await dispatchService.cancelRide(rideId);
+    autoDispatch.value = false;
+    await loadBookingStatus(rideId);
+    await refreshNearbyDrivers({ silent: true });
+  } catch (e) {
+    dialogError.value = e.response?.data?.message || 'Could not cancel ride.';
+  }
+};
+
+const sendNextAuto = async ({ silentError = false } = {}) => {
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId || autoDispatchBusy.value || sendingTo.value) return;
+  const st = bookingStatus.value?.status;
+  if (st && st !== 'searching') return;
+  autoDispatchBusy.value = true;
+  lastAutoOfferAt.value = Date.now();
+  if (!silentError) dialogError.value = '';
+  try {
+    const res = await dispatchService.offerNext(rideId);
+    if (res?.status === 'no_driver' && !silentError) {
+      dialogError.value = 'No eligible online drivers available right now.';
+    }
+    await loadBookingStatus(rideId);
+    await refreshNearbyDrivers({ silent: true });
+  } catch (e) {
+    if (!silentError) dialogError.value = e.response?.data?.message || 'Auto-dispatch could not send to next driver.';
+  } finally {
+    autoDispatchBusy.value = false;
+  }
+};
+
+watch([autoDispatch, bookingStatus, sendingTo], async () => {
+  if (!autoDispatch.value) return;
+  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+  if (!rideId) return;
+  const st = bookingStatus.value?.status;
+  if (st && st !== 'searching') { autoDispatch.value = false; return; }
+  if (sendingTo.value || autoDispatchBusy.value) return;
+  const offers = bookingStatus.value?.offers || [];
+  const hasPending = offers.some((o) => o.status === 'pending' && (o.secondsRemaining ?? 0) > 0);
+  if (!hasPending) {
+    if (Date.now() - lastAutoOfferAt.value < 6000) return;
+    lastAutoOfferAt.value = Date.now();
+    await sendNextAuto({ silentError: true });
+  }
+});
+
+const dispatchTimeline = computed(() => {
+  const items = [];
+  for (const t of (bookingStatus.value?.timeline || [])) {
+    items.push({
+      at: t.timestamp || t.at || null,
+      label: `Ride ${String(t.status || 'update').replaceAll('_', ' ')}${t.actor ? ` · ${t.actor}` : ''}`,
+      tone: t.status === 'cancelled' ? 'red' : (t.status === 'accepted' ? 'green' : 'neutral'),
+    });
+  }
+  for (const o of (bookingStatus.value?.offers || [])) {
+    const when = o.respondedAt || o.expiresAt || null;
+    if (when) items.push({
+      at: when,
+      label: `Offer ${o.driverName || o.driverId}: ${o.status}${o.attempt ? ` (attempt ${o.attempt})` : ''}`,
+      tone: o.status === 'accepted' ? 'green' : (o.status === 'pending' ? 'amber' : (o.status === 'rejected' ? 'red' : 'neutral')),
+    });
+  }
+  return items
+    .filter((i) => i.at)
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, 8);
+});
+
 const pendingOfferCount = computed(() => {
   return (bookingStatus.value?.offers || []).filter((o) => o.status === 'pending').length;
 });
 
 const availableDriverCount = computed(() => nearbyDrivers.value.filter(d => d.online).length);
 const onTripNearbyCount = computed(() => nearbyDrivers.value.filter(d => d.onTrip).length);
+const mapDrivers = computed(() =>
+  filteredNearbyDrivers.value
+    .filter((d) => Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)))
+    .map((d) => ({
+      id: d.id,
+      name: d.name,
+      lat: Number(d.lat),
+      lng: Number(d.lng),
+      onTrip: !!d.onTrip,
+      online: !!d.online,
+    })),
+);
+
 const filteredNearbyDrivers = computed(() => {
   const s = driverStatusFilter.value;
-  if (s === 'online') return nearbyDrivers.value.filter(d => d.online);
-  if (s === 'on_trip') return nearbyDrivers.value.filter(d => d.onTrip);
-  return nearbyDrivers.value;
+  return (nearbyDrivers.value || []).filter((d) => {
+    if (s === 'online' && !d.online) return false;
+    if (s === 'on_trip' && !d.onTrip) return false;
+    if (onlyGpsDrivers.value && !(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)))) return false;
+    if (hideStaleDrivers.value && d.locationStale) return false;
+    return true;
+  });
 });
 
 const formatCountdown = (seconds) => {
@@ -492,7 +599,7 @@ const resetForm = () => {
   bookingSuccess.value = null;
 };
 
-const realtimeOff = ref(null);
+const realtimeOffs = ref([]);
 let statsTimer = null;
 
 const stopStatsPolling = () => {
@@ -525,8 +632,8 @@ const applyDriverPresence = (payload) => {
     return;
   }
   // New online/on-trip driver not in local list: fetch once to get full details.
-  if ((online || onTrip) && bookingSuccess.value?.id && showDriversDialog.value) {
-    refreshNearbyDrivers();
+  if ((online || onTrip) && (bookingSuccess.value?.id || bookingStatus.value?.rideId) && showDriversDialog.value) {
+    refreshNearbyDrivers({ silent: true });
   }
 };
 
@@ -538,22 +645,83 @@ const startStatsPolling = () => {
   }, 15000);
 };
 
+let nearbyDriversTimer = null;
+const stopNearbyDriversPolling = () => {
+  if (nearbyDriversTimer) {
+    clearInterval(nearbyDriversTimer);
+    nearbyDriversTimer = null;
+  }
+};
+const startNearbyDriversPolling = () => {
+  stopNearbyDriversPolling();
+  const tick = async () => {
+    if (!showDriversDialog.value) return;
+    await refreshNearbyDrivers({ silent: true });
+  };
+  void tick();
+  nearbyDriversTimer = setInterval(tick, 5000);
+};
+
+let offerCountdownTimer = null;
+const stopOfferCountdown = () => {
+  if (offerCountdownTimer) { clearInterval(offerCountdownTimer); offerCountdownTimer = null; }
+};
+const startOfferCountdown = () => {
+  stopOfferCountdown();
+  offerCountdownTimer = setInterval(() => {
+    const offers = bookingStatus.value?.offers;
+    if (!Array.isArray(offers) || !offers.length) return;
+    bookingStatus.value = {
+      ...bookingStatus.value,
+      offers: offers.map((o) => {
+        if (o.status !== 'pending') return o;
+        const sec = Math.max(0, Number(o.secondsRemaining ?? 0) - 1);
+        return { ...o, secondsRemaining: sec, status: sec === 0 ? 'expired' : 'pending' };
+      }),
+    };
+  }, 1000);
+};
+
+watch(showDriversDialog, (open) => {
+  if (open) {
+    startNearbyDriversPolling();
+    startOfferCountdown();
+  } else {
+    stopNearbyDriversPolling();
+    stopOfferCountdown();
+  }
+});
+
 onMounted(() => {
   loadStats();
   startStatsPolling();
-  realtimeOff.value = realtimeService.on('driver:presence', (payload) => {
+  realtimeOffs.value.push(realtimeService.on('driver:presence', (payload) => {
     applyDriverPresence(payload);
     loadStats();
     if (bookingSuccess.value?.id && showDriversDialog.value) {
       loadBookingStatus(bookingSuccess.value.id);
+      refreshNearbyDrivers({ silent: true });
     }
-  });
+  }));
+  realtimeOffs.value.push(realtimeService.on('dispatch:update', (evt) => {
+    const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
+    const evtRideId = String(evt?.data?.rideId || '');
+    if (rideId && evtRideId && String(rideId) !== evtRideId) return;
+    if (rideId) {
+      loadBookingStatus(rideId);
+      if (showDriversDialog.value) refreshNearbyDrivers({ silent: true });
+    }
+    loadStats();
+  }));
 });
 
 onUnmounted(() => {
   stopBookingStatusPolling();
   stopStatsPolling();
-  if (typeof realtimeOff.value === 'function') realtimeOff.value();
+  stopNearbyDriversPolling();
+  stopOfferCountdown();
+  realtimeOffs.value.forEach((off) => { if (typeof off === 'function') off(); });
+  realtimeOffs.value = [];
 });
 </script>
 
@@ -862,14 +1030,16 @@ onUnmounted(() => {
             <LeafletMap
               :pickup="pickupPlace"
               :destination="destinationPlace"
+              :drivers="mapDrivers"
               :center="[13.4967, 39.4792]"
               :zoom="13"
               @select-location="handleMapClick"
             />
           </div>
           <div class="px-5 py-3 bg-neutral-50 dark:bg-neutral-900/50 border-t border-neutral-100 dark:border-neutral-800 text-xs text-neutral-500 flex flex-wrap gap-x-4 gap-y-1">
-            <span><b class="text-neutral-700 dark:text-neutral-300">Pickup:</b> {{ pickupPlace?.name || '—' }} <span v-if="pickupPlace" class="font-mono text-neutral-400">({{ pickupPlace.lat.toFixed(4) }}, {{ pickupPlace.lng.toFixed(4) }})</span></span>
-            <span><b class="text-neutral-700 dark:text-neutral-300">Drop-off:</b> {{ destinationPlace?.name || '—' }} <span v-if="destinationPlace" class="font-mono text-neutral-400">({{ destinationPlace.lat.toFixed(4) }}, {{ destinationPlace.lng.toFixed(4) }})</span></span>
+            <span><b class="text-neutral-700 dark:text-neutral-300">Pickup:</b> {{ pickupPlace?.name || '-' }} <span v-if="pickupPlace" class="font-mono text-neutral-400">({{ pickupPlace.lat.toFixed(4) }}, {{ pickupPlace.lng.toFixed(4) }})</span></span>
+            <span><b class="text-neutral-700 dark:text-neutral-300">Drop-off:</b> {{ destinationPlace?.name || '-' }} <span v-if="destinationPlace" class="font-mono text-neutral-400">({{ destinationPlace.lat.toFixed(4) }}, {{ destinationPlace.lng.toFixed(4) }})</span></span>
+            <span><b class="text-neutral-700 dark:text-neutral-300">Drivers on map:</b> {{ mapDrivers.length }} <span class="text-neutral-400">(green=online, amber=on trip)</span></span>
           </div>
         </div>
       </div>
@@ -903,6 +1073,12 @@ onUnmounted(() => {
             <span v-if="bookingStatus?.status === 'searching' && !bookingStatus?.driver" class="text-xs font-bold uppercase tracking-wider text-neutral-500">
               {{ availableDriverCount }} online / {{ onTripNearbyCount }} on trip / {{ pendingOfferCount }} waiting
             </span>
+            <span v-else-if="bookingStatus?.status === 'cancelled'" class="text-xs font-bold uppercase tracking-wider text-red-600">
+              Ride cancelled
+            </span>
+            <span v-else-if="bookingStatus?.status === 'completed'" class="text-xs font-bold uppercase tracking-wider text-emerald-600">
+              Ride completed
+            </span>
             <span v-else class="text-xs font-bold uppercase tracking-wider text-emerald-600">
               Driver accepted - dispatch in progress
             </span>
@@ -915,7 +1091,24 @@ onUnmounted(() => {
                     class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
               <Loader2 v-if="sendingTo === 'all'" class="h-3.5 w-3.5 animate-spin" />
               <Send v-else class="h-3.5 w-3.5" />
-              Send all online
+              Send all ({{ availableDriverCount }})
+            </button>
+            <button @click="sendNextAuto()" :disabled="sendingTo !== null || autoDispatchBusy || bookingStatus?.status !== 'searching'"
+                    class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/30 disabled:opacity-40 disabled:cursor-not-allowed">
+              <Loader2 v-if="autoDispatchBusy" class="h-3.5 w-3.5 animate-spin" />
+              <Navigation v-else class="h-3.5 w-3.5" />
+              Send next
+            </button>
+            <button @click="autoDispatch = !autoDispatch" :disabled="bookingStatus?.status !== 'searching'"
+                    class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    :class="autoDispatch ? 'bg-amber-500 text-white border-amber-500' : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-amber-400'">
+              <span class="h-2 w-2 rounded-full" :class="autoDispatch ? 'bg-white animate-pulse' : 'bg-amber-500'"></span>
+              {{ autoDispatch ? 'Auto-dispatch ON' : 'Auto-dispatch' }}
+            </button>
+            <button @click="cancelDispatchRide" :disabled="!bookingStatus || ['cancelled','completed','in_progress'].includes(bookingStatus?.status)"
+                    class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-40 disabled:cursor-not-allowed">
+              <X class="h-3.5 w-3.5" />
+              Cancel ride
             </button>
           </div>
 
@@ -923,18 +1116,28 @@ onUnmounted(() => {
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[11px] font-bold text-neutral-500 mr-1">Radius:</span>
               <button v-for="r in [{v:'0.5',l:'500 m'},{v:'1',l:'1 km'},{v:'3',l:'3 km'},{v:'6',l:'6 km'},{v:'8',l:'8 km'},{v:'all',l:'All'}]" :key="r.v"
-                      @click="driverRadiusKm = r.v; refreshNearbyDrivers()"
+                      @click="driverRadiusKm = r.v; refreshNearbyDrivers({ silent: true })"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
                       :class="driverRadiusKm===r.v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700 hover:border-emerald-400'">
                 {{ r.l }}
               </button>
             </div>
-            <div class="flex items-center gap-1.5 ml-auto">
+            <div class="flex items-center gap-1.5 ml-auto flex-wrap justify-end">
               <button v-for="s in [{v:'all',l:'All'},{v:'online',l:'Online'},{v:'on_trip',l:'On trip'}]" :key="s.v"
-                      @click="driverStatusFilter = s.v; if(activeRide) refreshNearbyDrivers()"
+                      @click="driverStatusFilter = s.v; refreshNearbyDrivers({ silent: true })"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
                       :class="driverStatusFilter===s.v ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'">
                 {{ s.l }}
+              </button>
+              <button @click="onlyGpsDrivers = !onlyGpsDrivers"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
+                      :class="onlyGpsDrivers ? 'bg-blue-600 text-white border-blue-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'">
+                GPS only
+              </button>
+              <button @click="hideStaleDrivers = !hideStaleDrivers"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
+                      :class="hideStaleDrivers ? 'bg-red-600 text-white border-red-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'">
+                Hide stale
               </button>
             </div>
           </div>
@@ -977,6 +1180,10 @@ onUnmounted(() => {
                 <span class="font-mono">{{ driver.phone }}</span>
                 <span><b class="text-emerald-600">{{ driver.distanceToPickupKm }} km</b> from pickup</span>
                 <span v-if="driver.activeTripReference" class="text-amber-600 font-semibold">Trip {{ driver.activeTripReference }}</span>
+                <span v-if="driver.locationAgeMin != null" :class="driver.locationStale ? 'text-red-500 font-semibold' : 'text-neutral-400'">
+                  GPS {{ driver.locationAgeMin }}m ago<span v-if="driver.locationStale"> (stale)</span>
+                </span>
+                <span v-else class="text-red-500 font-semibold">No GPS fix</span>
               </div>
               <div v-if="driver.onTrip && driver.tripProgressPct != null" class="mt-2">
                 <div class="flex items-center justify-between text-[10px] font-bold text-amber-700 dark:text-amber-300 mb-1">
@@ -1002,11 +1209,11 @@ onUnmounted(() => {
               </div>
             </div>
             <button @click="sendRequestToDriver(driver)"
-                    :disabled="sendingTo !== null || bookingStatus?.status !== 'searching' || offerByDriverId[driver.id]?.status === 'pending' || !driver.online || !driver.eligible"
+                    :disabled="sendingTo !== null || bookingStatus?.status !== 'searching' || offerByDriverId[driver.id]?.status === 'pending' || !driver.online || (!driver.eligible && !['rejected','expired','cancelled','no_response'].includes(offerByDriverId[driver.id]?.status))"
                     class="shrink-0 flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
               <Loader2 v-if="sendingTo === driver.id" class="h-3.5 w-3.5 animate-spin" />
               <Send v-else class="h-3.5 w-3.5" />
-              {{ driver.onTrip ? 'On trip' : (!driver.eligible && driver.online ? 'Offered' : 'Send') }}
+              {{ driver.onTrip ? 'On trip' : (['rejected','expired','cancelled','no_response'].includes(offerByDriverId[driver.id]?.status) ? 'Retry' : (!driver.eligible && driver.online ? 'Offered' : 'Send')) }}
             </button>
           </div>
 
@@ -1019,8 +1226,19 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <div v-if="dispatchTimeline.length" class="px-6 py-3 border-t border-neutral-100 dark:border-neutral-800">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2">Dispatch timeline</div>
+          <div class="space-y-1.5 max-h-28 overflow-y-auto">
+            <div v-for="(ev, i) in dispatchTimeline" :key="i" class="flex items-center gap-2 text-xs">
+              <span class="h-1.5 w-1.5 rounded-full shrink-0" :class="ev.tone==='green' ? 'bg-emerald-500' : ev.tone==='red' ? 'bg-red-500' : ev.tone==='amber' ? 'bg-amber-500' : 'bg-neutral-400'"></span>
+              <span class="text-neutral-500 font-mono shrink-0">{{ new Date(ev.at).toLocaleTimeString() }}</span>
+              <span class="text-neutral-700 dark:text-neutral-200 truncate">{{ ev.label }}</span>
+            </div>
+          </div>
+        </div>
+
         <div class="px-6 py-4 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/30 text-xs text-neutral-500 leading-relaxed">
-          <b class="text-neutral-700 dark:text-neutral-300">How it works:</b> pick an online driver and send the request, or use <b>Send all</b>. On-trip drivers are shown with live progress but cannot receive a new dispatch until available. The list refreshes in realtime.
+          <b class="text-neutral-700 dark:text-neutral-300">How it works:</b> pick a driver and <b>Send</b>, use <b>Send all</b>, or turn on <b>Auto-dispatch</b> to offer the next nearest driver automatically when an offer expires/rejects. On-trip drivers are visible but cannot receive a new dispatch until available. Status/countdown updates in realtime (no manual refresh needed).
         </div>
       </div>
     </div>

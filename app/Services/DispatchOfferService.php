@@ -84,7 +84,11 @@ class DispatchOfferService
 
         $staleSeconds = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
 
-        $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)->pluck('driver_id')->toArray();
+        // Only block drivers with an active/pending or accepted offer. Expired/rejected
+        // drivers can be retried (manual retry / auto-dispatch fallback).
+        $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)
+            ->whereIn('status', ['pending', 'accepted'])
+            ->pluck('driver_id')->toArray();
 
         $query = Driver::query()
             ->select(['id','name','phone','plate_number','company_id','availability','active_trip_id','location','last_location_at','verification_status','wallet_balance','service_types'])
@@ -269,6 +273,22 @@ class DispatchOfferService
      * Stop a losing driver's alert when a trip gets assigned or cancelled:
      * Ably for live apps plus data-only FCM for background/terminated apps.
      */
+    /**
+     * Cancel all pending-offer driver alerts for a ride (dispatcher cancel).
+     */
+    public function notifyRideCancelled(Ride $ride, string $reason = 'ride_cancelled'): void
+    {
+        $driverIds = DispatchOffer::where('ride_id', $ride->id)
+            ->whereIn('status', ['pending', 'expired', 'cancelled'])
+            ->pluck('driver_id')->unique()->all();
+        foreach ($driverIds as $driverId) {
+            $driver = Driver::find($driverId);
+            if ($driver) {
+                $this->notifyDriverOfferCancelled($driver, $ride, $reason);
+            }
+        }
+    }
+
     public function notifyDriverOfferCancelled(Driver $driver, Ride $ride, string $reason = 'trip_assigned'): void
     {
         try {

@@ -41,4 +41,14 @@ export const dispatchService = {
     const response = await httpClient.post(`/dispatch/rides/${rideId}/offer`, payload);
     return response.data?.data || null;
   },
+
+  async offerNext(rideId) {
+    const response = await httpClient.post(`/dispatch/rides/${rideId}/offer-next`);
+    return response.data?.data || null;
+  },
+
+  async cancelRide(rideId, reason = 'Cancelled by dispatcher') {
+    const response = await httpClient.post(`/dispatch/rides/${rideId}/cancel`, { reason });
+    return response.data?.data || null;
+  },
 };

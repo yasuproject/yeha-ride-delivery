@@ -287,6 +287,26 @@ class DispatchController extends Controller
     }
 
     /**
+     * Auto-dispatch: offer to the next nearest eligible driver (one-by-one).
+     */
+    public function offerNext(Request $request, string $rideId): JsonResponse
+    {
+        $ride = Ride::where('id', $rideId)->first()
+            ?? Ride::where('reference', $rideId)->first();
+
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
+        }
+
+        $outcome = $this->offerService->offerNext($ride);
+        if (($outcome['status'] ?? '') === 'not_searching') {
+            return response()->json(['ok' => false, 'message' => 'This ride is no longer searching for a driver.'], 409);
+        }
+
+        return response()->json(['data' => $outcome]);
+    }
+
+    /**
      * Serializable nearby-driver list for the Dispatch Center dialog.
      * Includes online (eligible) + on_trip drivers for real-time visibility.
      *
@@ -320,11 +340,30 @@ class DispatchController extends Controller
             ->groupBy('driver_id')
             ->map(fn($g) => $g->first());
 
+        $q = trim((string) $q);
+        $status = in_array($status, ['all', 'online', 'on_trip'], true) ? $status : 'all';
+        $bounds = null;
+        if ($radiusKm !== null && $radiusKm > 0 && isset($pickup['lat'], $pickup['lng'])) {
+            $latDelta = $radiusKm / 111.0;
+            $lngDelta = $radiusKm / (111.0 * max(0.2, abs(cos(deg2rad((float) $pickup['lat'])))));
+            $bounds = [
+                'minLat' => ((float) $pickup['lat']) - $latDelta,
+                'maxLat' => ((float) $pickup['lat']) + $latDelta,
+                'minLng' => ((float) $pickup['lng']) - $lngDelta,
+                'maxLng' => ((float) $pickup['lng']) + $lngDelta,
+            ];
+        }
+
         $items = [];
         foreach ($drivers as $driver) {
             $loc = is_array($driver->location) ? $driver->location : [];
             $dlat = isset($loc['lat']) ? (float) $loc['lat'] : null;
             $dlng = isset($loc['lng']) ? (float) $loc['lng'] : null;
+            if ($bounds !== null && $dlat !== null && $dlng !== null) {
+                if ($dlat < $bounds['minLat'] || $dlat > $bounds['maxLat'] || $dlng < $bounds['minLng'] || $dlng > $bounds['maxLng']) {
+                    continue;
+                }
+            }
             $dist = ($dlat !== null && $dlng !== null)
                 ? \App\Services\FareCalculator::straightLineKm($pickup, ['lat' => $dlat, 'lng' => $dlng])
                 : null;
@@ -353,6 +392,8 @@ class DispatchController extends Controller
             $isOnTrip = in_array($driver->availability, ['on_trip', 'busy'], true) || $activeTrip !== null;
             $isOnline = ($driver->availability === 'online') && ! $isOnTrip;
             $isEligible = $isOnline && $eligible->has($driver->id) && !isset($offered[$driver->id]) && ! $activeTrip;
+            $lastSeenAt = $driver->last_location_at ? \Illuminate\Support\Carbon::parse($driver->last_location_at) : null;
+            $staleMinutes = $lastSeenAt ? $lastSeenAt->diffInMinutes(now()) : null;
             $items[] = [
                 'id' => $driver->id,
                 'name' => $driver->name,
@@ -360,6 +401,8 @@ class DispatchController extends Controller
                 'plate' => $driver->plate_number,
                 'rating' => isset($driver->rating) ? (float) $driver->rating : null,
                 'avatarUrl' => $driver->avatar_url,
+                'lat' => $dlat,
+                'lng' => $dlng,
                 'distanceToPickupKm' => $dist !== null ? round((float) $dist, 2) : null,
                 'status' => $isOnTrip ? 'on_trip' : ($isOnline ? 'online' : ($driver->availability ?: 'offline')),
                 'online' => $isOnline,
@@ -369,6 +412,9 @@ class DispatchController extends Controller
                 'activeTripReference' => $activeTrip->reference ?? null,
                 'eligible' => $isEligible,
                 'alreadyOffered' => isset($offered[$driver->id]),
+                'lastLocationAt' => $lastSeenAt?->toIso8601String(),
+                'locationStale' => $staleMinutes !== null ? $staleMinutes > 5 : true,
+                'locationAgeMin' => $staleMinutes,
             ];
         }
 
@@ -413,6 +459,7 @@ class DispatchController extends Controller
             'status' => $ride->status,
             'driver' => null,
             'currentOffer' => null,
+            'timeline' => array_values(is_array($ride->timeline) ? $ride->timeline : []),
             'offers' => $offers->map(function ($offer) use ($isPending) {
                 $pending = $isPending($offer);
 

@@ -97,7 +97,7 @@ class DriverDispatchController extends Controller
             }
 
             app(\App\Services\AblyService::class)->publish('dispatch.cancelled', ['rideId' => $ride->id, 'status' => $ride->status]);
-            try { $this->offerService->notifyDriverOfferCancelled($ride); } catch (\Throwable $e) { report($e); }
+            try { $this->offerService->notifyRideCancelled($ride, 'ride_cancelled'); } catch (\Throwable $e) { report($e); }
 
             return response()->json(['ok' => true, 'data' => $ride->fresh()->toApiArray()]);
         });

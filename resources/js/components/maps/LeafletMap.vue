@@ -21,6 +21,7 @@ import { ref, onMounted, watch, onUnmounted } from 'vue';
 const props = defineProps({
   pickup: { type: Object, default: null }, // { lat, lng }
   destination: { type: Object, default: null }, // { lat, lng }
+  drivers: { type: Array, default: () => [] }, // [{ id, name, lat, lng, onTrip, online }]
   center: { type: Array, default: () => [13.4967, 39.4792] }, // Mekelle by default
   zoom: { type: Number, default: 13 },
 });
@@ -33,6 +34,7 @@ let map = null;
 let pickupMarker = null;
 let destinationMarker = null;
 let routeLine = null;
+let driverMarkers = new Map();
 
 function loadLeaflet() {
   return new Promise((resolve) => {
@@ -72,6 +74,7 @@ onMounted(async () => {
   });
 
   updateMarkers();
+  updateDriverMarkers();
 });
 
 function updateMarkers() {
@@ -134,8 +137,50 @@ function updateMarkers() {
   }
 }
 
+function updateDriverMarkers() {
+  if (!map || !window.L) return;
+  const L = window.L;
+  const nextIds = new Set();
+
+  for (const d of (props.drivers || [])) {
+    const lat = Number(d?.lat);
+    const lng = Number(d?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const id = String(d.id ?? `${lat},${lng}`);
+    nextIds.add(id);
+    const isOnTrip = !!d.onTrip;
+    const color = isOnTrip ? '#f59e0b' : '#10b981';
+    const label = (d.name || 'Driver').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = `<div style="display:flex;align-items:center;gap:4px;transform:translate(-50%,-50%);">
+      <div style="background:${color};width:12px;height:12px;border-radius:50%;border:2px solid white;box-shadow:0 0 4px rgba(0,0,0,.35);"></div>
+    </div>`;
+    const icon = L.divIcon({ className: 'driver-pin', html, iconSize: [12, 12], iconAnchor: [6, 6] });
+    const existing = driverMarkers.get(id);
+    if (!existing) {
+      const marker = L.marker([lat, lng], { icon }).addTo(map);
+      marker.bindTooltip(`${label}${isOnTrip ? ' (On trip)' : ' (Online)'}`, { direction: 'top', offset: [0, -6] });
+      driverMarkers.set(id, marker);
+    } else {
+      existing.setLatLng([lat, lng]);
+      existing.setIcon(icon);
+      existing.setTooltipContent(`${label}${isOnTrip ? ' (On trip)' : ' (Online)'}`);
+    }
+  }
+
+  for (const [id, marker] of driverMarkers.entries()) {
+    if (!nextIds.has(id)) {
+      map.removeLayer(marker);
+      driverMarkers.delete(id);
+    }
+  }
+}
+
 watch(() => [props.pickup, props.destination], () => {
   updateMarkers();
+}, { deep: true });
+
+watch(() => props.drivers, () => {
+  updateDriverMarkers();
 }, { deep: true });
 
 onUnmounted(() => {
