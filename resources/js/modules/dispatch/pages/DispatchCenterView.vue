@@ -438,10 +438,30 @@ const autoDispatch = ref(false);
 const autoDispatchBusy = ref(false);
 const lastAutoOfferAt = ref(0);
 
+const showCancelConfirm = ref(false);
+const acceptedDismissSec = ref(10);
+let acceptedDismissTimer = null;
+const stopAcceptedDismiss = () => { if (acceptedDismissTimer) { clearInterval(acceptedDismissTimer); acceptedDismissTimer = null; } };
+const searchElapsedSec = ref(0);
+let searchTimer = null;
+const stopSearchTimer = () => { if (searchTimer) { clearInterval(searchTimer); searchTimer = null; } };
+const startSearchTimer = () => { stopSearchTimer(); searchElapsedSec.value = 0; searchTimer = setInterval(() => { searchElapsedSec.value += 1; }, 1000); };
+const searchRemainingLabel = computed(() => {
+  const remaining = Math.max(0, 180 - searchElapsedSec.value);
+  const m = String(Math.floor(remaining / 60)).padStart(2, '0');
+  const s = String(remaining % 60).padStart(2, '0');
+  return `${m}:${s}`;
+});
+
 const cancelDispatchRide = async () => {
+  if (!bookingStatus.value || ['cancelled', 'completed', 'in_progress'].includes(bookingStatus.value?.status)) return;
+  showCancelConfirm.value = true;
+};
+
+const confirmCancelDispatchRide = async () => {
   const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
   if (!rideId || sendingTo.value || autoDispatchBusy.value) return;
-  if (!window.confirm('Cancel this dispatch ride? Pending offers will be cancelled.')) return;
+  showCancelConfirm.value = false;
   dialogError.value = '';
   try {
     await dispatchService.cancelRide(rideId);
@@ -686,11 +706,36 @@ watch(showDriversDialog, (open) => {
   if (open) {
     startNearbyDriversPolling();
     startOfferCountdown();
+    startSearchTimer();
   } else {
     stopNearbyDriversPolling();
     stopOfferCountdown();
+    stopSearchTimer();
   }
 });
+
+watch(
+  () => [bookingStatus.value?.status, bookingStatus.value?.driver?.id, showDriversDialog.value],
+  () => {
+    const accepted = !!bookingStatus.value?.driver || bookingStatus.value?.status === 'accepted';
+    if (accepted && showDriversDialog.value) {
+      stopSearchTimer();
+      if (acceptedDismissTimer) return;
+      acceptedDismissSec.value = 10;
+      acceptedDismissTimer = setInterval(() => {
+        acceptedDismissSec.value -= 1;
+        if (acceptedDismissSec.value <= 0) {
+          stopAcceptedDismiss();
+          showDriversDialog.value = false;
+          autoDispatch.value = false;
+        }
+      }, 1000);
+    } else if (!accepted) {
+      stopAcceptedDismiss();
+      acceptedDismissSec.value = 10;
+    }
+  },
+);
 
 onMounted(() => {
   loadStats();
@@ -720,6 +765,8 @@ onUnmounted(() => {
   stopStatsPolling();
   stopNearbyDriversPolling();
   stopOfferCountdown();
+  stopAcceptedDismiss();
+  stopSearchTimer();
   realtimeOffs.value.forEach((off) => { if (typeof off === 'function') off(); });
   realtimeOffs.value = [];
 });
@@ -1153,6 +1200,40 @@ onUnmounted(() => {
           <span>{{ dialogError }}</span>
         </div>
 
+        <div v-if="bookingStatus?.driver || bookingStatus?.status === 'accepted'" class="mx-6 mt-4 rounded-2xl border border-emerald-300 bg-gradient-to-r from-emerald-600 to-teal-500 px-5 py-5 text-white shadow-lg">
+          <div class="flex items-center gap-3">
+            <div class="h-12 w-12 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
+              <CheckCircle2 class="h-7 w-7 text-white" />
+            </div>
+            <div class="flex-1">
+              <div class="text-2xl font-black tracking-tight">Driver Accepted</div>
+              <div class="text-sm text-emerald-50 mt-1">
+                {{ bookingStatus?.driver?.name || 'Driver' }} <span v-if="bookingStatus?.driver?.phone">• {{ bookingStatus?.driver?.phone }}</span> <span v-if="bookingStatus?.driver?.plate">• {{ bookingStatus?.driver?.plate }}</span>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-xs uppercase tracking-wider text-emerald-100">Closing in</div>
+              <div class="text-2xl font-black">{{ acceptedDismissSec }}s</div>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="mx-6 mt-4 rounded-2xl border border-blue-200 dark:border-blue-900 bg-gradient-to-r from-blue-50 to-emerald-50 dark:from-blue-950/20 dark:to-emerald-950/10 px-5 py-4">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-lg font-black text-neutral-900 dark:text-white">Searching for drivers…</div>
+              <div class="text-xs text-neutral-500 dark:text-neutral-300 mt-1">Nearby online/on-trip drivers update in realtime. Search window: 3 minutes.</div>
+            </div>
+            <div class="text-right">
+              <div class="text-[11px] uppercase tracking-wider text-neutral-500">Time left</div>
+              <div class="text-2xl font-black text-blue-700 dark:text-blue-300">{{ searchRemainingLabel }}</div>
+            </div>
+          </div>
+          <div class="mt-3 h-2 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-1000" :style="{ width: (Math.max(0, 180 - searchElapsedSec) / 180) * 100 + '%' }"></div>
+          </div>
+        </div>
+
         <div class="overflow-y-auto px-6 py-4 space-y-2.5 grow">
           <div v-for="driver in filteredNearbyDrivers" :key="driver.id"
                class="rounded-xl border p-3.5 flex items-center gap-3 transition-colors"
@@ -1239,6 +1320,24 @@ onUnmounted(() => {
 
         <div class="px-6 py-4 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/30 text-xs text-neutral-500 leading-relaxed">
           <b class="text-neutral-700 dark:text-neutral-300">How it works:</b> pick a driver and <b>Send</b>, use <b>Send all</b>, or turn on <b>Auto-dispatch</b> to offer the next nearest driver automatically when an offer expires/rejects. On-trip drivers are visible but cannot receive a new dispatch until available. Status/countdown updates in realtime (no manual refresh needed).
+        </div>
+      </div>
+
+      <div v-if="showCancelConfirm" class="absolute inset-0 z-[120] flex items-center justify-center p-4 bg-black/50">
+        <div class="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-2xl p-6">
+          <div class="flex items-start gap-3">
+            <div class="h-11 w-11 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+              <AlertCircle class="h-6 w-6" />
+            </div>
+            <div>
+              <h4 class="text-lg font-black text-neutral-900 dark:text-white">Cancel this ride?</h4>
+              <p class="text-sm text-neutral-500 dark:text-neutral-300 mt-1">This will cancel the dispatch request and pending offers. Drivers will be notified.</p>
+            </div>
+          </div>
+          <div class="mt-5 flex items-center justify-end gap-2">
+            <button @click="showCancelConfirm = false" class="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-bold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800">Exit</button>
+            <button @click="confirmCancelDispatchRide" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold">Cancel ride</button>
+          </div>
         </div>
       </div>
     </div>

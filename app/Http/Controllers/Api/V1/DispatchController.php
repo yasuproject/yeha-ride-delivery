@@ -314,7 +314,10 @@ class DispatchController extends Controller
      */
     protected function nearbyDriverList(Ride $ride, ?float $radiusKm = null, string $q = '', string $status = 'all'): array
     {
-        $pickup = ['lat' => (float) $ride->pickup_lat, 'lng' => (float) $ride->pickup_lng];
+        $pickupLat = (float) $ride->pickup_lat;
+        $pickupLng = (float) $ride->pickup_lng;
+        $hasPickup = abs($pickupLat) > 0.0001 && abs($pickupLng) > 0.0001;
+        $pickup = ['lat' => $pickupLat, 'lng' => $pickupLng];
         $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
         $offeredIds = \App\Models\DispatchOffer::where('ride_id', $ride->id)
             ->whereIn('status', ['pending', 'accepted'])
@@ -343,7 +346,7 @@ class DispatchController extends Controller
         $q = trim((string) $q);
         $status = in_array($status, ['all', 'online', 'on_trip'], true) ? $status : 'all';
         $bounds = null;
-        if ($radiusKm !== null && $radiusKm > 0 && isset($pickup['lat'], $pickup['lng'])) {
+        if ($hasPickup && $radiusKm !== null && $radiusKm > 0) {
             $latDelta = $radiusKm / 111.0;
             $lngDelta = $radiusKm / (111.0 * max(0.2, abs(cos(deg2rad((float) $pickup['lat'])))));
             $bounds = [
@@ -367,7 +370,7 @@ class DispatchController extends Controller
             $dist = ($dlat !== null && $dlng !== null)
                 ? \App\Services\FareCalculator::straightLineKm($pickup, ['lat' => $dlat, 'lng' => $dlng])
                 : null;
-            if ($radiusKm !== null && $radiusKm > 0 && $dist !== null && $dist > $radiusKm) continue;
+            if ($hasPickup && $radiusKm !== null && $radiusKm > 0 && $dist !== null && $dist > $radiusKm) continue;
             $hay = strtolower(trim(($driver->name ?? '').' '.($driver->phone ?? '').' '.($driver->plate_number ?? '')));
             if ($q !== '' && !str_contains($hay, strtolower($q))) continue;
 
