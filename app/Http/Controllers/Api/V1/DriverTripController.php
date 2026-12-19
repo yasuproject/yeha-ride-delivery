@@ -384,7 +384,7 @@ class DriverTripController extends Controller
             return $ride;
         }
 
-        if (in_array($ride->status, ['completed', 'cancelled', 'rejected'], true)) {
+        if (in_array($ride->status, ['cancelled', 'rejected'], true)) {
             return response()->json([
                 'ok' => false,
                 'code' => 'TRIP_CLOSED',
@@ -392,7 +392,12 @@ class DriverTripController extends Controller
             ], 422);
         }
 
-        if ($ride->status !== 'in_progress') {
+        // GPS batches that arrive after the trip was completed (for example a
+        // late upload from an offline trip) are still stored for the audit
+        // trail, but they never change the final distance or fare.
+        $alreadyCompleted = $ride->status === 'completed' || $ride->completed_at !== null;
+
+        if (! $alreadyCompleted && $ride->status !== 'in_progress') {
             return response()->json([
                 'ok' => false,
                 'code' => 'INVALID_TRIP_STATE',
@@ -438,12 +443,14 @@ class DriverTripController extends Controller
         $duration = isset($data['durationSec']) ? (int) $data['durationSec'] : null;
 
         $changed = false;
-        if ($distance !== null
+        if (! $alreadyCompleted
+            && $distance !== null
             && ($ride->actual_distance_km === null || $distance > $ride->actual_distance_km)) {
             $ride->actual_distance_km = $distance;
             $changed = true;
         }
-        if ($duration !== null
+        if (! $alreadyCompleted
+            && $duration !== null
             && ($ride->actual_duration_sec === null || $duration > $ride->actual_duration_sec)) {
             $ride->actual_duration_sec = $duration;
             $changed = true;
@@ -491,6 +498,30 @@ class DriverTripController extends Controller
             return $ride;
         }
 
+        // Idempotency key: a retried or re-sent offline completion returns the
+        // exact same stored result and never completes or charges twice.
+        $idempotencyKey = trim((string) (
+            $request->input('idempotencyKey')
+            ?? $request->header('Idempotency-Key')
+            ?? ''
+        ));
+        if ($idempotencyKey !== '') {
+            $keyExists = DB::table('ride_sync_keys')
+                ->where('idempotency_key', $idempotencyKey)
+                ->where('ride_id', $ride->id)
+                ->exists();
+            if ($keyExists) {
+                $fresh = $ride->fresh();
+                if ($fresh) {
+                    return response()->json([
+                        'data' => $fresh->toApiArray(),
+                        'fare' => $fresh->final_breakdown ?? $fresh->fare_breakdown,
+                        'duplicate' => true,
+                    ]);
+                }
+            }
+        }
+
         if ($ride->completed_at !== null) {
             return response()->json([
                 'data' => $ride->toApiArray(),
@@ -505,6 +536,10 @@ class DriverTripController extends Controller
             'finalPoint' => ['nullable', 'array'],
             'finalPoint.lat' => ['required_with:finalPoint', 'numeric', 'between:-90,90'],
             'finalPoint.lng' => ['required_with:finalPoint', 'numeric', 'between:-180,180'],
+            'idempotencyKey' => ['nullable', 'string', 'max:80'],
+            'startedAt' => ['nullable', 'date'],
+            'completedAt' => ['nullable', 'date'],
+            'clientTripUuid' => ['nullable', 'string', 'max:80'],
         ]);
 
         if (in_array($ride->status, ['cancelled', 'rejected'], true)) {
@@ -515,7 +550,13 @@ class DriverTripController extends Controller
             ], 422);
         }
 
-        if ($ride->status !== 'in_progress') {
+        // A trip started on the phone while the network was weak may never
+        // have reached /start. An offline upload that carries its real timestamps
+        // is allowed to complete it in one step.
+        $preStart = ['accepted', 'driver_assigned', 'driver_arriving', 'arrived', 'waiting_for_passenger'];
+        $offlineUpload = $request->input('startedAt') !== null || $request->input('completedAt') !== null;
+        if ($ride->status !== 'in_progress'
+            && ! ($offlineUpload && in_array($ride->status, $preStart, true))) {
             return response()->json([
                 'ok' => false,
                 'code' => 'INVALID_TRIP_STATE',
@@ -536,12 +577,16 @@ class DriverTripController extends Controller
             $distanceKm = round($planned * 4 + 40, 2);
         }
 
+        $startedAt = $ride->started_at
+            ?? (isset($data['startedAt'])
+                ? \Illuminate\Support\Carbon::parse($data['startedAt'])
+                : null);
         $durationSec = max(1, (int) $data['durationSec']);
-        if ($ride->started_at !== null) {
+        if ($startedAt !== null) {
             // Trust the wall clock when the driver's device timer is wildly
             // off, but never allow a completion in the future. Carbon 3 can
             // return a signed diff, so normalise it.
-            $wall = max(1, (int) abs(now()->diffInSeconds($ride->started_at)));
+            $wall = max(1, (int) abs(now()->diffInSeconds($startedAt)));
             if ($durationSec > $wall + 120) {
                 $durationSec = $wall;
             }
@@ -570,26 +615,51 @@ class DriverTripController extends Controller
             $breakdown['durationMin'] = $durationMin;
         }
 
-        DB::transaction(function () use ($ride, $distanceKm, $durationSec, $breakdown, $data) {
-            $ride->status = 'completed';
-            $ride->completed_at = now();
-            $ride->actual_distance_km = $distanceKm;
-            $ride->actual_duration_sec = $durationSec;
-            $ride->final_breakdown = $breakdown;
-            $ride->fare_amount = $breakdown['fareAmount'];
-            $ride->commission_amount = $breakdown['commissionAmount'];
-            $ride->driver_earnings = $breakdown['driverEarnings'];
-            $ride->timeline = $this->appendTimeline($ride->timeline, 'completed', $ride->completed_at);
-            $ride->save();
+        // Lock the ride and re-check completion inside one transaction. Two
+        // simultaneous or repeated requests can never complete, charge the
+        // passenger or count the driver's trip twice.
+        $result = DB::transaction(function () use ($ride, $distanceKm, $durationSec, $breakdown, $data, $startedAt, $idempotencyKey) {
+            $locked = Ride::where('id', $ride->id)->lockForUpdate()->first();
+            if (! $locked) {
+                return ['ride' => null, 'duplicate' => false];
+            }
+            if ($locked->completed_at !== null) {
+                return ['ride' => $locked->fresh(), 'duplicate' => true];
+            }
 
-            if ($ride->passenger_id) {
-                Passenger::where('id', $ride->passenger_id)->increment('total_rides');
+            $completedAt = isset($data['completedAt'])
+                ? \Illuminate\Support\Carbon::parse($data['completedAt'])
+                : now();
+            if ($startedAt !== null && $completedAt->lt($startedAt)) {
+                $completedAt = now();
+            }
+
+            $locked->status = 'completed';
+            $locked->started_at = $locked->started_at ?? $startedAt ?? $completedAt;
+            $locked->completed_at = $completedAt;
+            $locked->actual_distance_km = $distanceKm;
+            $locked->actual_duration_sec = $durationSec;
+            $locked->final_breakdown = $breakdown;
+            $locked->fare_amount = $breakdown['fareAmount'];
+            $locked->commission_amount = $breakdown['commissionAmount'];
+            $locked->driver_earnings = $breakdown['driverEarnings'];
+            if (! empty($data['clientTripUuid']) && empty($locked->client_trip_uuid)) {
+                $locked->client_trip_uuid = $data['clientTripUuid'];
+            }
+            if ($idempotencyKey !== '') {
+                $locked->synced_offline_at = now();
+            }
+            $locked->timeline = $this->appendTimeline($locked->timeline, 'completed', $locked->completed_at);
+            $locked->save();
+
+            if ($locked->passenger_id) {
+                Passenger::where('id', $locked->passenger_id)->increment('total_rides');
             }
 
             if (isset($data['finalPoint'])) {
                 DB::table('ride_track_points')->insertOrIgnore([[
-                    'client_point_id' => 'final_' . $ride->id,
-                    'ride_id' => $ride->id,
+                    'client_point_id' => 'final_' . $locked->id,
+                    'ride_id' => $locked->id,
                     'latitude' => (float) $data['finalPoint']['lat'],
                     'longitude' => (float) $data['finalPoint']['lng'],
                     'recorded_at' => now(),
@@ -597,9 +667,31 @@ class DriverTripController extends Controller
                     'updated_at' => now(),
                 ]]);
             }
+
+            if ($idempotencyKey !== '') {
+                DB::table('ride_sync_keys')->insertOrIgnore([
+                    'idempotency_key' => $idempotencyKey,
+                    'ride_id' => $locked->id,
+                    'endpoint' => 'complete',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            return ['ride' => $locked->fresh(), 'duplicate' => false];
         });
 
-        $ride = $ride->fresh();
+        $ride = $result['ride'];
+        if (! $ride) {
+            return response()->json(['ok' => false, 'message' => 'Trip not found.'], 404);
+        }
+        if ($result['duplicate'] ?? false) {
+            return response()->json([
+                'data' => $ride->toApiArray(),
+                'fare' => $ride->final_breakdown ?? $ride->fare_breakdown,
+                'duplicate' => true,
+            ]);
+        }
 
         try {
             app(WalletService::class)->deductCommissionForRide($ride);

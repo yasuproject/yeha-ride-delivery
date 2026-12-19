@@ -442,4 +442,101 @@ class DriverTripApiTest extends TestCase
         $this->assertSame($passenger->id, $response->json('data.passengerId'));
         $this->assertSame($passenger->id, Ride::firstWhere('passenger_phone', '+251912345678')->passenger_id);
     }
+
+    public function test_an_offline_completed_trip_syncs_once_even_when_sent_five_times(): void
+    {
+        $this->driver();
+        $ride = $this->booking();
+        $this->assertSame('accepted', $ride->status);
+        $passengerId = $ride->passenger_id;
+        $ridesBefore = Ride::count();
+
+        $startedAt = now()->subMinutes(9)->toISOString();
+        $completedAt = now()->subMinute()->toISOString();
+        $body = [
+            'distanceKm' => 2.4,
+            'durationSec' => 480,
+            'startedAt' => $startedAt,
+            'completedAt' => $completedAt,
+            'idempotencyKey' => 'trip-uuid-1234',
+            'clientTripUuid' => 'trip-uuid-1234',
+            'finalPoint' => ['lat' => 13.5051, 'lng' => 39.4851],
+        ];
+
+        // The trip started while offline: Laravel never saw /start. The offline
+        // upload still completes it in one step with server-side fare rules.
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/complete", $body)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed')
+            ->assertJsonPath('data.actualDistanceKm', 2.4)
+            ->assertJsonPath('fare.fareAmount', 250)
+            ->assertJsonPath('fare.commissionAmount', 37.5)
+            ->assertJsonPath('fare.driverEarnings', 212.5);
+
+        // Replaying the same synchronization request 4 more times returns the
+        // stored result and never creates a second completion or charge.
+        for ($i = 0; $i < 4; $i++) {
+            $this->withToken('driver-trip-token')
+                ->postJson("/api/v1/driver/trips/{$ride->id}/complete", $body)
+                ->assertOk()
+                ->assertJsonPath('duplicate', true)
+                ->assertJsonPath('fare.fareAmount', 250);
+        }
+
+        $this->assertSame($ridesBefore, Ride::count());
+        $this->assertSame(1, Ride::where('status', 'completed')->count());
+        $this->assertEquals(250.0, (float) $ride->fresh()->fare_amount);
+        $this->assertEquals(1, (int) \App\Models\Passenger::find($passengerId)->total_rides);
+        $this->assertSame(
+            1,
+            \Illuminate\Support\Facades\DB::table('ride_sync_keys')
+                ->where('idempotency_key', 'trip-uuid-1234')
+                ->count()
+        );
+        $this->assertLessThanOrEqual(
+            1,
+            \App\Models\WalletTransaction::where('reference_type', 'ride')
+                ->where('reference_id', $ride->id)
+                ->count()
+        );
+
+        // A late GPS batch after completion is stored but never changes the
+        // final distance or fare.
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/track", [
+                'points' => [[
+                    'id' => 'late-pt-1',
+                    'lat' => 13.4970,
+                    'lng' => 39.4755,
+                    'recordedAt' => $startedAt,
+                ]],
+                'distanceKm' => 99,
+                'durationSec' => 99999,
+            ])
+            ->assertOk()
+            ->assertJsonPath('received', 1);
+        $this->assertSame(2.4, (float) $ride->fresh()->actual_distance_km);
+
+        $this->withToken('driver-trip-token')
+            ->getJson('/api/v1/driver/trips/active')
+            ->assertOk()
+            ->assertJsonPath('data', null);
+    }
+
+    public function test_a_trip_that_never_started_cannot_complete_without_offline_timestamps(): void
+    {
+        $this->driver();
+        $ride = $this->booking();
+
+        $this->withToken('driver-trip-token')
+            ->postJson("/api/v1/driver/trips/{$ride->id}/complete", [
+                'distanceKm' => 1,
+                'durationSec' => 60,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'INVALID_TRIP_STATE');
+
+        $this->assertNull($ride->fresh()->completed_at);
+    }
 }
