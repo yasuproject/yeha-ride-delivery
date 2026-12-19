@@ -499,24 +499,52 @@ const stopStatsPolling = () => {
   if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
 };
 
+const applyDriverPresence = (payload) => {
+  if (!payload) return;
+  const id = String(payload.driverId ?? payload.id ?? '');
+  if (!id) return;
+  const onTrip = payload.onTrip === true || payload.availability === 'on_trip' || payload.availability === 'busy';
+  const online = payload.isOnline === true || (payload.availability === 'online' && !onTrip);
+  const idx = nearbyDrivers.value.findIndex((d) => String(d.id) === id);
+  if (idx >= 0) {
+    const prev = nearbyDrivers.value[idx];
+    const next = {
+      ...prev,
+      status: onTrip ? 'on_trip' : (online ? 'online' : (payload.availability || prev.status || 'offline')),
+      online,
+      onTrip,
+      activeTripId: payload.activeTripId ?? prev.activeTripId ?? null,
+      lastLocationAt: payload.lastSeenAt ?? prev.lastLocationAt ?? null,
+    };
+    // If driver went offline and not on trip, remove from nearby list.
+    if (!next.online && !next.onTrip) {
+      nearbyDrivers.value = nearbyDrivers.value.filter((d) => String(d.id) !== id);
+      return;
+    }
+    nearbyDrivers.value = nearbyDrivers.value.map((d) => String(d.id) === id ? next : d);
+    return;
+  }
+  // New online/on-trip driver not in local list: fetch once to get full details.
+  if ((online || onTrip) && bookingSuccess.value?.id && showDriversDialog.value) {
+    refreshNearbyDrivers();
+  }
+};
+
 const startStatsPolling = () => {
   stopStatsPolling();
   statsTimer = setInterval(() => {
     loadStats();
-    if (bookingSuccess.value?.id && showDriversDialog.value) {
-      refreshNearbyDrivers();
-    }
-  }, 10000);
+    // No full nearby-drivers refetch here; realtime updates the list.
+  }, 15000);
 };
 
 onMounted(() => {
   loadStats();
   startStatsPolling();
-  // Auto-select pickup target initially? User clicks tabs to switch.
-  realtimeOff.value = realtimeService.on('driver:presence', () => {
+  realtimeOff.value = realtimeService.on('driver:presence', (payload) => {
+    applyDriverPresence(payload);
     loadStats();
     if (bookingSuccess.value?.id && showDriversDialog.value) {
-      refreshNearbyDrivers();
       loadBookingStatus(bookingSuccess.value.id);
     }
   });
