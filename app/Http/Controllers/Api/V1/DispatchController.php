@@ -236,13 +236,14 @@ class DispatchController extends Controller
         $radiusKm = $request->query('radius_km');
         $radiusKm = ($radiusKm === null || $radiusKm === '' || $radiusKm === 'all') ? null : (float) $radiusKm;
         $q = trim((string) $request->query('q', ''));
+        $status = trim((string) $request->query('status', 'all'));
 
         return response()->json([
             'data' => [
                 'rideId' => $ride->id,
                 'reference' => $ride->reference,
                 'status' => $ride->status,
-                'drivers' => $this->nearbyDriverList($ride, $radiusKm, $q),
+                'drivers' => $this->nearbyDriverList($ride, $radiusKm, $q, $status),
             ],
         ]);
     }
@@ -291,7 +292,7 @@ class DispatchController extends Controller
      *
      * @return array<int, array<string,mixed>>
      */
-    protected function nearbyDriverList(Ride $ride, ?float $radiusKm = null, string $q = ''): array
+    protected function nearbyDriverList(Ride $ride, ?float $radiusKm = null, string $q = '', string $status = 'all'): array
     {
         $pickup = ['lat' => (float) $ride->pickup_lat, 'lng' => (float) $ride->pickup_lng];
         $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
@@ -302,7 +303,7 @@ class DispatchController extends Controller
 
         $drivers = \App\Models\Driver::query()
             ->select(['id','name','phone','plate_number','rating','avatar_url','availability','verification_status','company_id','location','last_location_at','active_trip_id'])
-            ->whereIn('availability', ['online', 'on_trip'])
+            ->whereIn('availability', ['online', 'on_trip', 'busy'])
             ->where(function ($qb) {
                 $qb->whereNull('verification_status')->orWhere('verification_status', 'approved');
             })
@@ -332,6 +333,11 @@ class DispatchController extends Controller
             if ($q !== '' && !str_contains($hay, strtolower($q))) continue;
 
             $activeTrip = $activeTrips->get($driver->id);
+            $isOnTrip = in_array($driver->availability, ['on_trip', 'busy'], true) || $activeTrip !== null;
+            $isOnline = ($driver->availability === 'online') && ! $isOnTrip;
+            if ($status === 'online' && ! $isOnline) continue;
+            if ($status === 'on_trip' && ! $isOnTrip) continue;
+
             $progressPct = null;
             if ($activeTrip) {
                 $planned = (float) ($activeTrip->distance_km ?? 0);
@@ -344,7 +350,9 @@ class DispatchController extends Controller
                 if (($activeTrip->status ?? '') === 'completed') $progressPct = 100;
             }
 
-            $isEligible = $eligible->has($driver->id) && !isset($offered[$driver->id]);
+            $isOnTrip = in_array($driver->availability, ['on_trip', 'busy'], true) || $activeTrip !== null;
+            $isOnline = ($driver->availability === 'online') && ! $isOnTrip;
+            $isEligible = $isOnline && $eligible->has($driver->id) && !isset($offered[$driver->id]) && ! $activeTrip;
             $items[] = [
                 'id' => $driver->id,
                 'name' => $driver->name,
@@ -353,9 +361,9 @@ class DispatchController extends Controller
                 'rating' => isset($driver->rating) ? (float) $driver->rating : null,
                 'avatarUrl' => $driver->avatar_url,
                 'distanceToPickupKm' => $dist !== null ? round((float) $dist, 2) : null,
-                'status' => $driver->availability ?: 'offline',
-                'online' => ($driver->availability === 'online'),
-                'onTrip' => ($driver->availability === 'on_trip'),
+                'status' => $isOnTrip ? 'on_trip' : ($isOnline ? 'online' : ($driver->availability ?: 'offline')),
+                'online' => $isOnline,
+                'onTrip' => $isOnTrip,
                 'tripProgressPct' => $progressPct,
                 'activeTripStatus' => $activeTrip->status ?? null,
                 'activeTripReference' => $activeTrip->reference ?? null,
@@ -470,7 +478,7 @@ class DispatchController extends Controller
                 'searching' => (clone $query)->where('status', 'searching')->count(),
                 'completedToday' => (clone $query)->where('status', 'completed')->where('created_at', '>=', now()->startOfDay())->count(),
                 'driversOnline' => (clone $driverBase)->where('availability', 'online')->count(),
-                'driversOnTrip' => (clone $driverBase)->where('availability', 'on_trip')->count(),
+                'driversOnTrip' => (clone $driverBase)->whereIn('availability', ['on_trip', 'busy'])->count(),
                 'driversOffline' => (clone $driverBase)->where(function($q){ $q->whereNull('availability')->orWhere('availability', 'offline'); })->count(),
             ];
         });
