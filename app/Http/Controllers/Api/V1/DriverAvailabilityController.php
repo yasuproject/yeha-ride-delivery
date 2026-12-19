@@ -157,7 +157,12 @@ class DriverAvailabilityController extends Controller
 
         $payload = $this->payload($result['driver'], $ably);
         $this->publish($ably, $result['driver'], $payload, 'availability.changed');
-        $this->publish($ably, $result['driver'], $payload, $result['driver']->availability === 'online' ? 'driver.online' : 'driver.offline');
+        $presenceEvent = match ($result['driver']->availability) {
+            'online' => 'driver.online',
+            'busy' => 'driver.on_trip',
+            default => 'driver.offline',
+        };
+        $this->publish($ably, $result['driver'], $payload, $presenceEvent);
         try { app(YehaCacheService::class)->cacheDriverState($result['driver']); app(YehaCacheService::class)->invalidateDashboardStats($result['driver']->company_id); } catch (\Throwable $e) {}
 
         return response()->json(['data' => $payload]);
@@ -231,7 +236,10 @@ class DriverAvailabilityController extends Controller
             if ($fresh) {
                 if ($result['changed']) {
                     $this->publish($ably, $fresh, $payload, 'availability.changed');
-                    $this->publish($ably, $fresh, $payload, $result['recovered'] ? 'driver.online' : 'driver.offline');
+                    $presenceEvent = $result['recovered']
+                        ? 'driver.online'
+                        : (($fresh?->availability === 'offline') ? 'driver.offline' : 'driver.on_trip');
+                    $this->publish($ably, $fresh, $payload, $presenceEvent);
                 }
                 $cache = app(YehaCacheService::class);
                 $hbKey = $cache->key('driver:'.$fresh->id.':hbpub');
@@ -356,16 +364,16 @@ class DriverAvailabilityController extends Controller
         $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
         $staleAfter = $this->staleAfterSeconds();
         $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
-        $onTrip = $activeTrip !== null || $driver->availability === 'busy' && $driver->active_trip_id;
-        $isOnlineAvailable = ($driver->availability === 'online') && ! $isStale;
+        $onTrip = $activeTrip !== null || ($driver->availability === 'busy' && !empty($driver->active_trip_id));
+        $isOnlineAvailable = (!$onTrip && $driver->availability === 'online' && ! $isStale);
 
-        $availability = $activeTrip ? 'on_trip' : ($isOnlineAvailable ? 'online' : 'offline');
-        $connectionStatus = $activeTrip
+        $availability = $onTrip ? 'on_trip' : ($isOnlineAvailable ? 'online' : 'offline');
+        $connectionStatus = $onTrip
             ? ($isStale ? 'disconnected' : 'connected')
             : ($availability === 'online' ? 'connected' : 'disconnected');
 
-        $location = $activeTrip ? null : $driver->location;
-        $lastLocationAt = $activeTrip ? null : optional($driver->last_location_at)->toISOString();
+        $location = $onTrip ? null : $driver->location;
+        $lastLocationAt = $onTrip ? null : optional($driver->last_location_at)->toISOString();
 
         return [
             'driverId' => $driver->id,
@@ -374,8 +382,8 @@ class DriverAvailabilityController extends Controller
             'availability' => $availability,
             'connectionStatus' => $connectionStatus,
             'isOnline' => $isOnlineAvailable,
-            'onTrip' => (bool) $activeTrip,
-            'activeTripId' => $activeTrip?->id,
+            'onTrip' => (bool) $onTrip,
+            'activeTripId' => $activeTrip?->id ?? ($onTrip ? $driver->active_trip_id : null),
             'activeTripStatus' => $activeTrip?->status,
             'isStale' => $isStale,
             'lastHeartbeatAt' => optional($driver->last_heartbeat_at)->toISOString(),

@@ -267,7 +267,7 @@ class DriverDispatchController extends Controller
                 'phone' => $driver->phone,
                 'availability' => 'on_trip',
                 'connectionStatus' => 'connected',
-                'isOnline' => true,
+                'isOnline' => false,
                 'onTrip' => true,
                 'activeTripId' => $ride->id,
                 'lastSeenAt' => now()->toIso8601String(),

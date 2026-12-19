@@ -37,7 +37,7 @@ export const realtimeService = (() => {
     });
 
     const driverChannel = client.channels.get(channels.drivers);
-    await driverChannel.subscribe(['driver.online', 'driver.offline', 'driver.location', 'availability.changed'], (message) => {
+    await driverChannel.subscribe(['driver.online', 'driver.offline', 'driver.on_trip', 'driver.location', 'availability.changed'], (message) => {
       emit('driver:presence', message.data);
     });
     await driverChannel.subscribe(['dispatch.offered', 'dispatch.accepted', 'dispatch.cancelled', 'ride.status'], (message) => {
