@@ -22,13 +22,14 @@ const activeTab = ref('all');
 const selectedRide = ref(null);
 
 const filteredRides = computed(() => {
+  const base = rides.value.filter((r) => r.status !== 'searching');
   if (activeTab.value === 'active') {
-    return rides.value.filter((r) => !['completed', 'cancelled', 'pending'].includes(r.status) || r.source !== 'scheduled');
+    return base.filter((r) => !['completed', 'cancelled', 'pending'].includes(r.status) || r.source !== 'scheduled');
   }
-  if (activeTab.value === 'completed') return rides.value.filter((r) => r.status === 'completed');
-  if (activeTab.value === 'cancelled') return rides.value.filter((r) => r.status === 'cancelled');
-  if (activeTab.value === 'scheduled') return rides.value.filter((r) => r.source === 'scheduled');
-  return rides.value;
+  if (activeTab.value === 'completed') return base.filter((r) => r.status === 'completed');
+  if (activeTab.value === 'cancelled') return base.filter((r) => r.status === 'cancelled');
+  if (activeTab.value === 'scheduled') return base.filter((r) => r.source === 'scheduled');
+  return base;
 });
 
 const columns = computed(() => [
