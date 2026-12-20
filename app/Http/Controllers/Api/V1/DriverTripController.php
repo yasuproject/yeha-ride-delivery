@@ -581,25 +581,31 @@ class DriverTripController extends Controller
             ?? (isset($data['startedAt'])
                 ? \Illuminate\Support\Carbon::parse($data['startedAt'])
                 : null);
-        $durationSec = max(1, (int) $data['durationSec']);
+        $completedAtInput = isset($data['completedAt'])
+            ? \Illuminate\Support\Carbon::parse($data['completedAt'])
+            : null;
+
+        $durationSec = max(0, (int) $data['durationSec']);
         if ($startedAt !== null) {
-            // Trust the wall clock when the driver's device timer is wildly
-            // off, but never allow a completion in the future. Carbon 3 can
-            // return a signed diff, so normalise it.
-            $wall = max(1, (int) abs(now()->diffInSeconds($startedAt)));
-            if ($durationSec > $wall + 120) {
+            $endForWall = $completedAtInput ?? now();
+            // Authoritative actual duration from timestamps when available.
+            $wall = max(0, (int) abs($endForWall->diffInSeconds($startedAt)));
+            // Trust client timer when close; cap impossible values by timestamp window.
+            if ($durationSec <= 0 || $durationSec > $wall + 120) {
                 $durationSec = $wall;
             }
         }
-        $plannedDurationSec = max(0, (int) ($ride->duration_min ?? 0)) * 60;
-        if ($durationSec <= 1 && $plannedDurationSec > 0) {
-            $durationSec = $plannedDurationSec;
-        }
-        $durationMin = max(1, (int) round($durationSec / 60));
+        $durationSec = max(1, $durationSec);
+
+        // Fare uses actual elapsed seconds (fractional minutes) for accuracy.
+        $durationMinForFare = $durationSec / 60.0;
+        $durationMin = max(1, (int) round($durationMinForFare));
 
         $companyId = $ride->company_id ?: (string) Company::query()->orderBy('id')->value('id');
         $config = $this->fareConfig($ride->fare_category, $companyId);
-        $breakdown = FareCalculator::breakdown($distanceKm, $durationMin, $config);
+        $breakdown = FareCalculator::breakdown($distanceKm, $durationMinForFare, $config);
+        $breakdown['durationSec'] = $durationSec;
+        $breakdown['actualDurationSec'] = $durationSec;
 
         // If dispatch booking already has an agreed fare and we have no measured
         // distance, keep the agreed fare to avoid a zero/incorrect recalculation.
@@ -630,12 +636,16 @@ class DriverTripController extends Controller
             $completedAt = isset($data['completedAt'])
                 ? \Illuminate\Support\Carbon::parse($data['completedAt'])
                 : now();
-            if ($startedAt !== null && $completedAt->lt($startedAt)) {
-                $completedAt = now();
+            $effectiveStartedAt = $locked->started_at ?? $startedAt;
+            if ($effectiveStartedAt === null && isset($data['startedAt'])) {
+                $effectiveStartedAt = \Illuminate\Support\Carbon::parse($data['startedAt']);
+            }
+            if ($effectiveStartedAt !== null && $completedAt->lt($effectiveStartedAt)) {
+                $completedAt = $effectiveStartedAt->copy()->addSeconds($durationSec);
             }
 
             $locked->status = 'completed';
-            $locked->started_at = $locked->started_at ?? $startedAt ?? $completedAt;
+            $locked->started_at = $effectiveStartedAt ?? $completedAt->copy()->subSeconds($durationSec);
             $locked->completed_at = $completedAt;
             $locked->actual_distance_km = $distanceKm;
             $locked->actual_duration_sec = $durationSec;

@@ -74,12 +74,19 @@ class FareCalculator
      * Full, auditable fare breakdown so the API and the app can show the same
      * numbers: base fare + distance + time, then the company/driver split.
      *
+     * Duration may be fractional minutes (e.g. 12.58 for 12m35s) so the final
+     * fare matches the actual elapsed trip time. Integer minutes are accepted
+     * for backward compatibility.
+     *
      * @return array<string, float|int|string>
      */
-    public static function breakdown(float $distanceKm, int $durationMin, array $config): array
+    public static function breakdown(float $distanceKm, int|float $durationMin, array $config): array
     {
         $distanceKm = max(0.0, round($distanceKm, 2));
-        $durationMin = max(0, $durationMin);
+        $durationMin = max(0.0, (float) $durationMin);
+        // Keep a stable minute value for display/storage; time fare uses the
+        // actual (possibly fractional) duration for accuracy.
+        $durationMinRounded = (int) round($durationMin);
 
         $base = round((float) ($config['baseFare'] ?? $config['base_fare'] ?? 130), 2);
         $perKm = round((float) ($config['perKm'] ?? $config['per_km'] ?? 40), 2);
@@ -99,7 +106,8 @@ class FareCalculator
             'category' => (string) ($config['category'] ?? 'ride_standard'),
             'label' => (string) ($config['label'] ?? 'Standard ride'),
             'distanceKm' => $distanceKm,
-            'durationMin' => $durationMin,
+            'durationMin' => $durationMinRounded,
+            'durationMinutes' => round($durationMin, 4),
             'baseFare' => $base,
             'perKm' => $perKm,
             'perMinute' => $perMinute,
