@@ -39,6 +39,7 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/reset-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'resetPassword']);
         Route::post('drivers/profile', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'profile']);
         Route::post('drivers/profile/update', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'updateProfile']);
+    Route::get('app/update', [\App\Http\Controllers\Api\V1\AppUpdateController::class, 'show']);
         Route::post('auth/change-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'changePassword']);
 
         // Places: public read for destination suggestions. Management writes
