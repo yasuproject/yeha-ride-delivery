@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   Car,
@@ -47,6 +48,7 @@ const allNavItems = [
   { to: '/super-admin', labelKey: 'nav.superAdmin', module: 'super_admin_dashboard', icon: ShieldCheck },
   { to: '/admin', labelKey: 'nav.dashboard', module: 'company_dashboard', icon: LayoutDashboard },
   { to: '/dispatcher', labelKey: 'nav.dispatch', module: 'dispatch', icon: MapPin },
+  { to: '/sos-alerts', labelKey: 'nav.sosAlerts', module: 'dispatch', icon: AlertTriangle },
   { to: '/drivers', labelKey: 'nav.drivers', module: 'drivers', icon: Car },
   { to: '/places', labelKey: 'nav.places', module: null, icon: MapPinned },
   { to: '/passengers', labelKey: 'nav.passengers', module: 'passengers', icon: Users },

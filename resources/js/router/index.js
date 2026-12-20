@@ -7,6 +7,7 @@ const routes = [
   { path: '/admin', name: 'admin', component: () => import('@/modules/dashboard/pages/AdminDashboard.vue'), meta: { layout: 'dashboard', module: 'company_dashboard' } },
   { path: '/super-admin', name: 'super-admin', component: () => import('@/modules/super-admin/pages/SuperAdminDashboard.vue'), meta: { layout: 'dashboard', module: 'super_admin_dashboard' } },
   { path: '/dispatcher', name: 'dispatcher', component: () => import('@/modules/dispatch/pages/DispatchCenterView.vue'), meta: { layout: 'dashboard', module: 'dispatch' } },
+  { path: '/sos-alerts', name: 'sos-alerts', component: () => import('@/modules/sos/pages/SosAlertsView.vue'), meta: { layout: 'dashboard', module: 'dispatch' } },
   { path: '/drivers', name: 'drivers', component: () => import('@/modules/drivers/pages/DriversView.vue'), meta: { layout: 'dashboard', module: 'drivers' } },
   { path: '/places', name: 'places', component: () => import('@/modules/places/pages/PlacesView.vue'), meta: { layout: 'dashboard' } },
   { path: '/passengers', name: 'passengers', component: () => import('@/modules/passengers/pages/PassengersView.vue'), meta: { layout: 'dashboard', module: 'passengers' } },

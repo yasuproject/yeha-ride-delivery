@@ -40,7 +40,7 @@ export const realtimeService = (() => {
     await driverChannel.subscribe(['driver.online', 'driver.offline', 'driver.on_trip', 'driver.location', 'availability.changed'], (message) => {
       emit('driver:presence', message.data);
     });
-    await driverChannel.subscribe(['dispatch.offered', 'dispatch.accepted', 'dispatch.cancelled', 'ride.status'], (message) => {
+    await driverChannel.subscribe(['dispatch.offered', 'dispatch.accepted', 'dispatch.cancelled', 'ride.status', 'sos.created', 'sos.updated'], (message) => {
       emit('dispatch:update', { name: message.name, data: message.data || {} });
     });
     await client.connection.once('connected');
