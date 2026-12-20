@@ -72,4 +72,14 @@ export const settingsService = {
     });
   },
 
+  async getAppUpdateSettings() {
+    const { data } = await httpClient.get('/settings/app-update');
+    return data.android || data;
+  },
+
+  async updateAppUpdateSettings(payload) {
+    const { data } = await httpClient.put('/settings/app-update', payload);
+    return data.android || data;
+  },
+
 };

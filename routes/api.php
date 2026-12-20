@@ -229,6 +229,8 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/maps', [SettingController::class, 'updateMapsSettings']);
         Route::get('settings/ably', [SettingController::class, 'getAblySettings']);
         Route::put('settings/ably', [SettingController::class, 'updateAblySettings']);
+        Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);
+        Route::put('settings/app-update', [SettingController::class, 'updateAppUpdateSettings']);
 
         // Admin realtime (Ably)
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);

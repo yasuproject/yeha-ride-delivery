@@ -29,6 +29,18 @@ const smsForm = ref({
 });
 const smsConfiguredOnServer = Boolean(window.config?.smsConfigured);
 
+const appUpdateForm = ref({
+  latestVersion: '1.0.0',
+  latestBuild: 1,
+  minSupportedBuild: 1,
+  force: false,
+  title: 'Update available',
+  message: '',
+  apkUrl: '',
+  updatedAt: null,
+});
+const savingAppUpdate = ref(false);
+
 const roles = ref([]);
 const users = ref([]);
 const userForm = ref({ name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' });
@@ -110,6 +122,36 @@ async function saveSmsConfig() {
     details: `Provider ${payload.provider}, Base URL ${payload.baseUrl}`,
   });
   toastStore.push({ title: 'SMS Gateway', description: t('app.save'), variant: 'success' });
+}
+
+async function loadAppUpdateSettings() {
+  try {
+    const data = await settingsService.getAppUpdateSettings();
+    appUpdateForm.value = { ...appUpdateForm.value, ...data };
+  } catch (error) {
+    // keep defaults if endpoint unavailable
+  }
+}
+
+async function saveAppUpdateSettings() {
+  savingAppUpdate.value = true;
+  try {
+    const saved = await settingsService.updateAppUpdateSettings({
+      latestVersion: appUpdateForm.value.latestVersion,
+      latestBuild: Number(appUpdateForm.value.latestBuild || 0),
+      minSupportedBuild: Number(appUpdateForm.value.minSupportedBuild || 0),
+      force: Boolean(appUpdateForm.value.force),
+      title: appUpdateForm.value.title,
+      message: appUpdateForm.value.message,
+      apkUrl: appUpdateForm.value.apkUrl,
+    });
+    appUpdateForm.value = { ...appUpdateForm.value, ...saved };
+    toastStore.push({ title: 'App Update', description: 'Update settings saved.', variant: 'success' });
+  } catch (error) {
+    toastStore.push({ title: 'App Update', description: error?.message || 'Could not save update settings.', variant: 'danger' });
+  } finally {
+    savingAppUpdate.value = false;
+  }
 }
 
 function syncForms() {
@@ -263,6 +305,7 @@ onMounted(async () => {
   syncForms();
   void loadSecurityData();
   void loadUsers();
+  void loadAppUpdateSettings();
 });
 
 watch(() => tenantStore.activeCompanyId, () => {
@@ -286,6 +329,7 @@ watch(
           { key: 'branding', label: t('settings.branding') },
           { key: 'pricing', label: t('settings.pricing') },
           { key: 'integrations', label: t('settings.integrations') },
+          { key: 'app-update', label: 'App Update' },
           { key: 'users', label: 'Users' },
           { key: 'rbac', label: t('settings.rbac') },
           { key: 'audit', label: t('settings.auditLogs') },
@@ -487,6 +531,68 @@ watch(
     </div>
 
     <!-- Users Management -->
+    <div v-if="activeTab === 'app-update'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 class="text-lg font-extrabold tracking-tight text-neutral-950 dark:text-white">Android App Update</h3>
+          <p class="mt-1 text-sm text-neutral-500 dark:text-neutral-400">Control the driver app update dialog (version, force update, APK URL).</p>
+        </div>
+        <span class="rounded-full px-2.5 py-1 text-[10px] font-bold" :class="appUpdateForm.force ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'">
+          {{ appUpdateForm.force ? 'Force Update ON' : 'Optional Update' }}
+        </span>
+      </div>
+
+      <form class="mt-6 space-y-4 max-w-3xl" @submit.prevent="saveAppUpdateSettings">
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Latest Version (display)</label>
+            <input v-model="appUpdateForm.latestVersion" type="text" placeholder="1.2.0" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Latest Build Number</label>
+            <input v-model.number="appUpdateForm.latestBuild" type="number" min="1" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            <p class="mt-1 text-[11px] text-neutral-500">Must be higher than app build to trigger update.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Minimum Supported Build</label>
+            <input v-model.number="appUpdateForm.minSupportedBuild" type="number" min="0" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            <p class="mt-1 text-[11px] text-neutral-500">Older builds will be forced to update.</p>
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Dialog Title</label>
+            <input v-model="appUpdateForm.title" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </div>
+          <div class="flex items-end">
+            <label class="inline-flex items-center gap-3 rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold text-neutral-900 dark:border-neutral-700 dark:text-neutral-100">
+              <input v-model="appUpdateForm.force" type="checkbox" class="h-4 w-4 rounded border-neutral-300 text-amber-500 focus:ring-amber-400" />
+              Force update (hide Later, fullscreen)
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Update Message</label>
+          <textarea v-model="appUpdateForm.message" rows="3" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="A new version is available. Please update for the latest fixes."></textarea>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">APK Download URL</label>
+          <input v-model="appUpdateForm.apkUrl" type="url" placeholder="https://.../yeha-ride.apk" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          <p class="mt-1 text-[11px] text-neutral-500">Direct HTTPS APK URL. The app downloads and opens the installer automatically.</p>
+        </div>
+
+        <div class="flex items-center gap-3 pt-2">
+          <button type="submit" :disabled="savingAppUpdate" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+            {{ savingAppUpdate ? 'Saving...' : 'Save App Update Settings' }}
+          </button>
+          <span v-if="appUpdateForm.updatedAt" class="text-[11px] text-neutral-500">Last updated: {{ formatDateTime(appUpdateForm.updatedAt) }}</span>
+        </div>
+      </form>
+    </div>
+
     <div v-if="activeTab === 'users'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white mb-4">User Management</h2>
       <form class="space-y-4 max-w-2xl mb-6" @submit.prevent="createUser">

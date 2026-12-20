@@ -174,6 +174,55 @@ class SettingController extends Controller
         return $this->getAblySettings($request);
     }
 
+    public function getAppUpdateSettings(Request $request): JsonResponse
+    {
+        $cfg = config('app_update.android', []);
+        $s = SystemSetting::getValue('app_update_android', []);
+        if (!is_array($s)) $s = [];
+
+        return response()->json([
+            'android' => [
+                'latestVersion' => (string) ($s['latestVersion'] ?? $cfg['latest_version'] ?? '1.0.0'),
+                'latestBuild' => (int) ($s['latestBuild'] ?? $cfg['latest_build'] ?? 1),
+                'minSupportedBuild' => (int) ($s['minSupportedBuild'] ?? $cfg['min_supported_build'] ?? 1),
+                'force' => array_key_exists('force', $s) ? (bool) $s['force'] : (bool) ($cfg['force'] ?? false),
+                'title' => (string) ($s['title'] ?? $cfg['title'] ?? 'Update available'),
+                'message' => (string) ($s['message'] ?? $cfg['message'] ?? 'A new version is available.'),
+                'apkUrl' => (string) ($s['apkUrl'] ?? $cfg['apk_url'] ?? ''),
+                'updatedAt' => $s['updatedAt'] ?? null,
+            ],
+        ]);
+    }
+
+    public function updateAppUpdateSettings(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'latestVersion' => ['nullable', 'string', 'max:50'],
+            'latestBuild' => ['nullable', 'integer', 'min:0'],
+            'minSupportedBuild' => ['nullable', 'integer', 'min:0'],
+            'force' => ['nullable', 'boolean'],
+            'title' => ['nullable', 'string', 'max:120'],
+            'message' => ['nullable', 'string', 'max:1000'],
+            'apkUrl' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $current = SystemSetting::getValue('app_update_android', []);
+        if (!is_array($current)) $current = [];
+        $next = $current;
+
+        if (array_key_exists('latestVersion', $data)) $next['latestVersion'] = trim((string) $data['latestVersion']);
+        if (array_key_exists('latestBuild', $data)) $next['latestBuild'] = (int) $data['latestBuild'];
+        if (array_key_exists('minSupportedBuild', $data)) $next['minSupportedBuild'] = (int) $data['minSupportedBuild'];
+        if (array_key_exists('force', $data)) $next['force'] = (bool) $data['force'];
+        if (array_key_exists('title', $data)) $next['title'] = trim((string) $data['title']);
+        if (array_key_exists('message', $data)) $next['message'] = trim((string) $data['message']);
+        if (array_key_exists('apkUrl', $data)) $next['apkUrl'] = trim((string) $data['apkUrl']);
+        $next['updatedAt'] = now()->toISOString();
+
+        SystemSetting::setValue('app_update_android', $next);
+        return $this->getAppUpdateSettings($request);
+    }
+
     public function getPublicSettings(): JsonResponse
     {
         $maps = SystemSetting::getValue('maps', []);
