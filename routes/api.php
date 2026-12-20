@@ -77,6 +77,10 @@ Route::prefix('v1')->group(function () {
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 
+        // SOS alerts (driver app)
+        Route::get('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'myAlerts']);
+        Route::post('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'store'])->middleware('throttle:10,1');
+
         // Driver app data (production; DB-backed)
         Route::get('bootstrap', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'bootstrap']);
         Route::get('summary', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'summary']);
@@ -192,6 +196,10 @@ Route::prefix('v1')->group(function () {
             Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);
             Route::post('rides/{ride}/cancel', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'cancel']);
         });
+
+        // SOS alerts (admin)
+        Route::get('sos-alerts', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'index']);
+        Route::patch('sos-alerts/{id}', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'update']);
 
         // Wallet management (admin)
         Route::get('admin/wallet/overview', [AdminWalletController::class, 'overview']);
