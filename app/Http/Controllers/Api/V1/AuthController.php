@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Str;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -55,7 +56,9 @@ class AuthController extends Controller
 
         $user->forceFill(['last_login_at' => now()])->save();
 
-        $token = $user->createToken('spa')->plainTextToken;
+        // Unique token per login session/user so different users/roles do not share tokens.
+        $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis') . Str::lower(Str::random(6)));
+        $token = $user->createToken($tokenName, [$user->role ?? 'user'])->plainTextToken;
 
         return response()->json([
             'token' => $token,
@@ -77,7 +80,9 @@ class AuthController extends Controller
 
         $user->forceFill(['last_login_at' => now()])->save();
 
-        $token = $user->createToken('spa')->plainTextToken;
+        // Unique token per login session/user so different users/roles do not share tokens.
+        $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis') . Str::lower(Str::random(6)));
+        $token = $user->createToken($tokenName, [$user->role ?? 'user'])->plainTextToken;
 
         return response()->json([
             'token' => $token,
