@@ -50,6 +50,36 @@ async function loadRides() {
   }
 }
 
+function placeText(place) {
+  if (!place) return '?';
+  const name = String(place.name || '').trim();
+  const address = String(place.address || '').trim();
+  if (name && address && name.toLowerCase() !== address.toLowerCase()) return `${name} ? ${address}`;
+  return name || address || '?';
+}
+
+function displayDistanceKm(row) {
+  const actual = Number(row?.actualDistanceKm);
+  if (Number.isFinite(actual) && actual >= 0 && (row?.actualDistanceKm !== null && row?.actualDistanceKm !== undefined && row?.actualDistanceKm !== '')) {
+    return actual.toFixed(2);
+  }
+  const planned = Number(row?.distanceKm);
+  return Number.isFinite(planned) && planned >= 0 ? planned.toFixed(2) : '0.00';
+}
+
+function displayDurationSec(row) {
+  const actual = Number(row?.actualDurationSec);
+  if (Number.isFinite(actual) && actual > 0) return Math.round(actual);
+  const plannedMin = Number(row?.durationMin);
+  if (Number.isFinite(plannedMin) && plannedMin > 0) return Math.round(plannedMin * 60);
+  return 0;
+}
+
+function displayDurationMin(row) {
+  const sec = displayDurationSec(row);
+  return sec > 0 ? Math.max(1, Math.ceil(sec / 60)) : 0;
+}
+
 async function advanceRideStatus(ride, nextStatus) {
   const updated = await rideService.updateStatus(ride.id, nextStatus, authStore.user?.name || 'Operations');
   const idx = rides.value.findIndex((r) => r.id === updated.id);
@@ -97,13 +127,25 @@ watch(() => tenantStore.activeCompanyId, loadRides);
       </template>
 
       <template #cell-route="{ row }">
-        <div class="max-w-xs truncate text-xs font-medium text-neutral-950 dark:text-white">{{ row.pickup.address }} → {{ row.destination.address }}</div>
-        <div class="text-[11px] font-medium text-neutral-700 dark:text-neutral-300 tabular-nums">{{ row.distanceKm }} km · {{ row.durationMin }} min</div>
+        <div class="min-w-[280px] space-y-1 text-xs font-medium text-neutral-950 dark:text-white">
+          <div class="whitespace-normal break-words">
+            <span class="font-semibold text-neutral-700 dark:text-neutral-300">Pickup:</span>
+            {{ placeText(row.pickup) }}
+          </div>
+          <div class="whitespace-normal break-words">
+            <span class="font-semibold text-neutral-700 dark:text-neutral-300">Dropoff:</span>
+            {{ placeText(row.destination) }}
+          </div>
+        </div>
+        <div class="mt-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-300 tabular-nums">
+          {{ displayDistanceKm(row) }} km ? {{ displayDurationMin(row) }} min
+          <span class="ml-1 text-neutral-500 dark:text-neutral-400">(counted)</span>
+        </div>
       </template>
 
       <template #cell-fareAmount="{ row }">
         <div class="font-bold text-neutral-950 dark:text-white">{{ formatCurrency(row.fareAmount, row.currency) }}</div>
-        <div class="text-[11px] font-semibold uppercase text-neutral-700 dark:text-neutral-300">{{ row.paymentMethod.replace('_', ' ') }}</div>
+        <div class="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">Counted trip</div>
       </template>
 
       <template #cell-status="{ row }">
@@ -134,9 +176,14 @@ watch(() => tenantStore.activeCompanyId, loadRides);
         </div>
 
         <div class="space-y-2 rounded-xl border border-neutral-200 p-4 text-xs text-neutral-950 dark:border-neutral-800 dark:text-white">
-          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Pickup:</span> {{ selectedRide.pickup.address }}</div>
-          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Destination:</span> {{ selectedRide.destination.address }}</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Pickup:</span> {{ placeText(selectedRide.pickup) }}</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Dropoff:</span> {{ placeText(selectedRide.destination) }}</div>
           <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Driver:</span> {{ selectedRide.driverName || 'Unassigned' }} {{ selectedRide.driverPlate ? `(${selectedRide.driverPlate})` : '' }}</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Passenger phone:</span> {{ selectedRide.passengerPhone || '?' }}</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Counted distance:</span> {{ displayDistanceKm(selectedRide) }} km</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Counted time:</span> {{ displayDurationMin(selectedRide) }} min ({{ displayDurationSec(selectedRide) }} sec)</div>
+          <div><span class="font-semibold text-neutral-700 dark:text-neutral-300">Fare (counted):</span> {{ formatCurrency(selectedRide.fareAmount, selectedRide.currency) }}</div>
+          <div v-if="selectedRide.scheduledFor"><span class="font-semibold text-neutral-700 dark:text-neutral-300">Scheduled:</span> {{ formatDateTime(selectedRide.scheduledFor) }}</div>
         </div>
 
         <div>
