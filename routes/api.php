@@ -115,6 +115,9 @@ Route::prefix('v1')->group(function () {
         Route::get('dispatch/offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
         Route::post('dispatch/offers/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'acceptOffer']);
         Route::post('dispatch/offers/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'rejectOffer']);
+    // Compatibility aliases requested by driver app notification actions / clients.
+    Route::post('requests/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'acceptOffer']);
+    Route::post('requests/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'rejectOffer']);
     });
 
     // Same public place reads on the main API prefix so the driver app can use

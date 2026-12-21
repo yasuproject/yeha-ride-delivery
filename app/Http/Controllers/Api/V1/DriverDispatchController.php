@@ -107,6 +107,25 @@ class DriverDispatchController extends Controller
     {
         $driver = $this->getDriver($request);
 
+        // Use get_offers presence as a cheap heartbeat so newly-online drivers
+        // are not treated as stale/offline by Dispatch Center.
+        try {
+            $now = now();
+            $touch = [];
+            if (! $driver->last_heartbeat_at || $driver->last_heartbeat_at->lt($now->copy()->subSeconds(20))) {
+                $touch['last_heartbeat_at'] = $now;
+                $touch['last_seen_at'] = $now;
+            }
+            if ($driver->availability === 'online' && $driver->connection_status !== 'connected') {
+                $touch['connection_status'] = 'connected';
+            }
+            if (! empty($touch)) {
+                $driver->forceFill($touch)->save();
+            }
+        } catch (Throwable $e) {
+            // Presence touch must not block offer delivery.
+        }
+
         // Lazy expiry sweep: expire anything stale (any driver) and cascade
         // searching rides to the next candidate. Cheap no-op when nothing due.
         try {
@@ -332,8 +351,13 @@ class DriverDispatchController extends Controller
             return $ride;
         });
 
+        // Idempotent: no pending offer is fine (expired/cancelled/already handled).
+        if (! $ride) {
+            return response()->json(['ok' => true, 'idempotent' => true]);
+        }
+
         $outcome = null;
-        if ($ride && $ride->status === 'searching') {
+        if ($ride->status === 'searching') {
             // Dispatcher-led mode can leave other drivers holding pending
             // offers; only auto-cascade when nobody else is ringing.
             $otherPending = DispatchOffer::where('ride_id', $ride->id)
