@@ -314,8 +314,9 @@ class DispatchController extends Controller
      */
     protected function nearbyDriverList(Ride $ride, ?float $radiusKm = null, string $q = '', string $status = 'all'): array
     {
-        $pickupLat = (float) $ride->pickup_lat;
-        $pickupLng = (float) $ride->pickup_lng;
+        $pickup = is_array($ride->pickup) ? $ride->pickup : [];
+        $pickupLat = isset($pickup['lat']) ? (float) $pickup['lat'] : 0.0;
+        $pickupLng = isset($pickup['lng']) ? (float) $pickup['lng'] : 0.0;
         $hasPickup = abs($pickupLat) > 0.0001 && abs($pickupLng) > 0.0001;
         $pickup = ['lat' => $pickupLat, 'lng' => $pickupLng];
         $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
@@ -326,12 +327,11 @@ class DispatchController extends Controller
 
         $drivers = \App\Models\Driver::query()
             ->select(['id','name','phone','plate_number','rating','avatar_url','availability','verification_status','company_id','location','last_location_at','active_trip_id'])
-            ->whereIn('availability', ['online', 'on_trip', 'busy'])
             ->where(function ($qb) {
                 $qb->whereNull('verification_status')->orWhere('verification_status', 'approved');
             })
             ->when(!empty($ride->company_id), fn($qb) => $qb->where('company_id', $ride->company_id))
-            ->limit(200)
+            ->limit(300)
             ->get();
 
         $driverIds = $drivers->pluck('id')->all();
@@ -344,7 +344,7 @@ class DispatchController extends Controller
             ->map(fn($g) => $g->first());
 
         $q = trim((string) $q);
-        $status = in_array($status, ['all', 'online', 'on_trip'], true) ? $status : 'all';
+        $status = in_array($status, ['all', 'online', 'on_trip', 'offline'], true) ? $status : 'all';
         $bounds = null;
         if ($hasPickup && $radiusKm !== null && $radiusKm > 0) {
             $latDelta = $radiusKm / 111.0;
@@ -367,18 +367,27 @@ class DispatchController extends Controller
                     continue;
                 }
             }
-            $dist = ($dlat !== null && $dlng !== null)
+            $dist = ($hasPickup && $dlat !== null && $dlng !== null)
                 ? \App\Services\FareCalculator::straightLineKm($pickup, ['lat' => $dlat, 'lng' => $dlng])
                 : null;
-            if ($hasPickup && $radiusKm !== null && $radiusKm > 0 && $dist !== null && $dist > $radiusKm) continue;
+            if ($hasPickup && $radiusKm !== null && $radiusKm > 0) {
+                // If dispatcher picked a real radius, only show drivers we can place by GPS.
+                if ($dist === null || $dist > $radiusKm) continue;
+            }
             $hay = strtolower(trim(($driver->name ?? '').' '.($driver->phone ?? '').' '.($driver->plate_number ?? '')));
             if ($q !== '' && !str_contains($hay, strtolower($q))) continue;
 
             $activeTrip = $activeTrips->get($driver->id);
-            $isOnTrip = in_array($driver->availability, ['on_trip', 'busy'], true) || $activeTrip !== null;
-            $isOnline = ($driver->availability === 'online') && ! $isOnTrip;
+            $lastSeenAt = $driver->last_location_at ? \Illuminate\Support\Carbon::parse($driver->last_location_at) : null;
+            $staleMinutes = $lastSeenAt ? $lastSeenAt->diffInMinutes(now()) : null;
+            $isStale = $staleMinutes === null ? true : $staleMinutes > 5;
+            $isOnTrip = $activeTrip !== null || in_array($driver->availability, ['on_trip', 'busy'], true);
+            // Real online = explicitly online, fresh GPS/location heartbeat, and not on trip.
+            $isOnline = ! $isOnTrip && ($driver->availability === 'online') && ! $isStale;
+            $isOffline = ! $isOnTrip && ! $isOnline;
             if ($status === 'online' && ! $isOnline) continue;
             if ($status === 'on_trip' && ! $isOnTrip) continue;
+            if ($status === 'offline' && ! $isOffline) continue;
 
             $progressPct = null;
             if ($activeTrip) {
@@ -392,11 +401,7 @@ class DispatchController extends Controller
                 if (($activeTrip->status ?? '') === 'completed') $progressPct = 100;
             }
 
-            $isOnTrip = in_array($driver->availability, ['on_trip', 'busy'], true) || $activeTrip !== null;
-            $isOnline = ($driver->availability === 'online') && ! $isOnTrip;
             $isEligible = $isOnline && $eligible->has($driver->id) && !isset($offered[$driver->id]) && ! $activeTrip;
-            $lastSeenAt = $driver->last_location_at ? \Illuminate\Support\Carbon::parse($driver->last_location_at) : null;
-            $staleMinutes = $lastSeenAt ? $lastSeenAt->diffInMinutes(now()) : null;
             $items[] = [
                 'id' => $driver->id,
                 'name' => $driver->name,
@@ -422,9 +427,9 @@ class DispatchController extends Controller
         }
 
         usort($items, function($a,$b){
-            // eligible/online first, then on_trip, then distance
-            $ra = $a['eligible'] ? 0 : ($a['online'] ? 1 : 2);
-            $rb = $b['eligible'] ? 0 : ($b['online'] ? 1 : 2);
+            // eligible/online first, then on_trip, then offline, then distance
+            $ra = $a['eligible'] ? 0 : ($a['online'] ? 1 : ($a['onTrip'] ? 2 : 3));
+            $rb = $b['eligible'] ? 0 : ($b['online'] ? 1 : ($b['onTrip'] ? 2 : 3));
             $da = $a['distanceToPickupKm'] ?? 999999;
             $db = $b['distanceToPickupKm'] ?? 999999;
             return $ra !== $rb ? $ra <=> $rb : ($da <=> $db);

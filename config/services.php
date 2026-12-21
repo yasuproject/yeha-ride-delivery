@@ -53,7 +53,7 @@ return [
     ],
 
     'dispatch' => [
-        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 180),
+        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 90),
         'max_radius_km' => (float) env('DISPATCH_MAX_RADIUS_KM', 15.0),
         'max_attempts' => (int) env('DISPATCH_MAX_ATTEMPTS', 5),
     ],

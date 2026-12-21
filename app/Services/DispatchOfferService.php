@@ -212,7 +212,7 @@ class DispatchOfferService
         }
 
         $offerId = 'off_' . Str::lower(Str::random(12));
-        $expiry = now()->addSeconds((int) config('services.dispatch.offer_expiry_seconds', 180));
+        $expiry = now()->addSeconds((int) config('services.dispatch.offer_expiry_seconds', 90));
         $distanceKm = round($distanceKm ?? $this->distanceToPickup($driver, $ride), 2);
 
         $offer = DispatchOffer::create([

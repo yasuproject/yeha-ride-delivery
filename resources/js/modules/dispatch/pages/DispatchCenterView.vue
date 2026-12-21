@@ -538,8 +538,15 @@ const pendingOfferCount = computed(() => {
   return (bookingStatus.value?.offers || []).filter((o) => o.status === 'pending').length;
 });
 
-const availableDriverCount = computed(() => nearbyDrivers.value.filter(d => d.online).length);
-const onTripNearbyCount = computed(() => nearbyDrivers.value.filter(d => d.onTrip).length);
+const driverCounts = computed(() => {
+  const list = nearbyDrivers.value || [];
+  const online = list.filter((d) => d.online && !d.onTrip).length;
+  const onTrip = list.filter((d) => d.onTrip).length;
+  const offline = list.filter((d) => !d.online && !d.onTrip).length;
+  return { total: list.length, online, onTrip, offline };
+});
+const availableDriverCount = computed(() => driverCounts.value.online);
+const onTripNearbyCount = computed(() => driverCounts.value.onTrip);
 const mapDrivers = computed(() =>
   filteredNearbyDrivers.value
     .filter((d) => Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)))
@@ -556,8 +563,12 @@ const mapDrivers = computed(() =>
 const filteredNearbyDrivers = computed(() => {
   const s = driverStatusFilter.value;
   return (nearbyDrivers.value || []).filter((d) => {
-    if (s === 'online' && !d.online) return false;
-    if (s === 'on_trip' && !d.onTrip) return false;
+    const isOnline = !!d.online && !d.onTrip;
+    const isOnTrip = !!d.onTrip;
+    const isOffline = !isOnline && !isOnTrip;
+    if (s === 'online' && !isOnline) return false;
+    if (s === 'on_trip' && !isOnTrip) return false;
+    if (s === 'offline' && !isOffline) return false;
     if (onlyGpsDrivers.value && !(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)))) return false;
     if (hideStaleDrivers.value && d.locationStale) return false;
     return true;
@@ -1170,7 +1181,7 @@ onUnmounted(() => {
               </button>
             </div>
             <div class="flex items-center gap-1.5 ml-auto flex-wrap justify-end">
-              <button v-for="s in [{v:'all',l:'All'},{v:'online',l:'Online'},{v:'on_trip',l:'On trip'}]" :key="s.v"
+              <button v-for="s in [{v:'all',l:`All (${driverCounts.total})`},{v:'online',l:`Online (${driverCounts.online})`},{v:'on_trip',l:`On trip (${driverCounts.onTrip})`},{v:'offline',l:`Offline (${driverCounts.offline})`}]" :key="s.v"
                       @click="driverStatusFilter = s.v; refreshNearbyDrivers({ silent: true })"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
                       :class="driverStatusFilter===s.v ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'">
