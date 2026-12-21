@@ -567,12 +567,9 @@ class DriverTripController extends Controller
         // Server-side guard: the GPS distance can never exceed a generous
         // multiple of the planned road distance (protects against tampering).
         $planned = max(0.1, (float) $ride->distance_km);
-        $distanceKm = round((float) $data['distanceKm'], 2);
-        // Dispatch/manual trips may have no GPS samples (0 km). Fall back to the
-        // planned/quoted distance so fare calculation matches driver-started trips.
-        if ($distanceKm <= 0 && (float) $ride->distance_km > 0) {
-            $distanceKm = round((float) $ride->distance_km, 2);
-        }
+        // Use the real counted distance sent by the driver app (GPS/trip tracker).
+        // Do not replace a real 0km trip with the planned estimate.
+        $distanceKm = round(max(0, (float) $data['distanceKm']), 2);
         if ($distanceKm > $planned * 4 + 40) {
             $distanceKm = round($planned * 4 + 40, 2);
         }
