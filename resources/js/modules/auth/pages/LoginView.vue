@@ -35,8 +35,6 @@ const otpSent = ref(false);
 const demoRoles = [
   { key: 'super_admin', labelKey: 'roles.super_admin' },
   { key: 'company_admin', labelKey: 'roles.company_admin' },
-  { key: 'dispatcher', labelKey: 'roles.dispatcher' },
-  { key: 'call_center', labelKey: 'roles.call_center' },
   { key: 'finance_manager', labelKey: 'roles.finance_manager' },
   { key: 'customer_support', labelKey: 'roles.customer_support' },
   { key: 'auditor', labelKey: 'roles.auditor' },
@@ -217,7 +215,7 @@ async function handleOtpSubmit() {
           {{ t('auth.quickDemoRoles') }}
         </p>
         <p class="mt-2 text-center text-[11px] text-neutral-500 dark:text-neutral-400">
-          Example: Super Admin uses its own session token key (per role). Open a new tab and log in as Dispatcher for a separate session token/context (same for all roles).
+          Use a demo role to sign in quickly.
         </p>
         <div class="mt-3 grid grid-cols-2 gap-2">
           <button
