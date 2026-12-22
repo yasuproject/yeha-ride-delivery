@@ -99,7 +99,7 @@ const nearbyDrivers = ref([]); // drivers from GET rides/{id}/drivers + booking 
 const driversLoading = ref(false);
 const sendingTo = ref(null); // driverId currently being sent to, or 'all'
 const dialogError = ref('');
-const driverRadiusKm = ref('3'); // default 3km
+const driverRadiusKm = ref('1'); // progressive dispatch default 1km
 const driverQuery = ref('');
 const driverStatusFilter = ref('all'); // all | online | on_trip
 const hideStaleDrivers = ref(false);
@@ -408,7 +408,7 @@ const sendRequestToDriver = async (driver) => {
       nearbyDrivers.value = data?.drivers || [];
     } catch (_) { /* keep current list; status poll is the source of truth */ }
   } catch (e) {
-    dialogError.value = e.response?.data?.message || 'Could not send request to this driver.';
+    dialogError.value = e.response?.data?.message || e.response?.data?.error || 'Could not send request to this driver.';
   } finally {
     sendingTo.value = null;
   }
@@ -434,8 +434,6 @@ const sendRequestToAll = async () => {
   }
 };
 
-const autoDispatch = ref(false);
-const autoDispatchBusy = ref(false);
 const lastAutoOfferAt = ref(0);
 
 const showCancelConfirm = ref(false);
@@ -460,56 +458,17 @@ const cancelDispatchRide = async () => {
 
 const confirmCancelDispatchRide = async () => {
   const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
-  if (!rideId || sendingTo.value || autoDispatchBusy.value) return;
+  if (!rideId || sendingTo.value) return;
   showCancelConfirm.value = false;
   dialogError.value = '';
   try {
     await dispatchService.cancelRide(rideId);
-    autoDispatch.value = false;
     await loadBookingStatus(rideId);
     await refreshNearbyDrivers({ silent: true });
   } catch (e) {
     dialogError.value = e.response?.data?.message || 'Could not cancel ride.';
   }
 };
-
-const sendNextAuto = async ({ silentError = false } = {}) => {
-  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
-  if (!rideId || autoDispatchBusy.value || sendingTo.value) return;
-  const st = bookingStatus.value?.status;
-  if (st && st !== 'searching') return;
-  autoDispatchBusy.value = true;
-  lastAutoOfferAt.value = Date.now();
-  if (!silentError) dialogError.value = '';
-  try {
-    const res = await dispatchService.offerNext(rideId);
-    if (res?.status === 'no_driver' && !silentError) {
-      dialogError.value = 'No eligible online drivers available right now.';
-    }
-    await loadBookingStatus(rideId);
-    await refreshNearbyDrivers({ silent: true });
-  } catch (e) {
-    if (!silentError) dialogError.value = e.response?.data?.message || 'Auto-dispatch could not send to next driver.';
-  } finally {
-    autoDispatchBusy.value = false;
-  }
-};
-
-watch([autoDispatch, bookingStatus, sendingTo], async () => {
-  if (!autoDispatch.value) return;
-  const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
-  if (!rideId) return;
-  const st = bookingStatus.value?.status;
-  if (st && st !== 'searching') { autoDispatch.value = false; return; }
-  if (sendingTo.value || autoDispatchBusy.value) return;
-  const offers = bookingStatus.value?.offers || [];
-  const hasPending = offers.some((o) => o.status === 'pending' && (o.secondsRemaining ?? 0) > 0);
-  if (!hasPending) {
-    if (Date.now() - lastAutoOfferAt.value < 6000) return;
-    lastAutoOfferAt.value = Date.now();
-    await sendNextAuto({ silentError: true });
-  }
-});
 
 const dispatchTimeline = computed(() => {
   const items = [];
@@ -576,10 +535,41 @@ const filteredNearbyDrivers = computed(() => {
 });
 
 const formatCountdown = (seconds) => {
-  if (seconds == null) return '3:00';
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  if (seconds == null) return '--:--';
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+};
+
+const stageLabel = (stage) => ({
+  radius_1km: '1 km',
+  radius_3km: '3 km',
+  radius_5km: '5 km',
+  all_online: 'All online drivers',
+}[stage] || stage || 'dispatch');
+
+const applyDispatchState = (dispatch) => {
+  if (!dispatch) return;
+  dispatchState.value = dispatch;
+  if (dispatch.secondsRemaining != null) stageSecondsRemaining.value = Number(dispatch.secondsRemaining);
+  if (dispatch.stage === 'radius_1km') driverRadiusKm.value = '1';
+  else if (dispatch.stage === 'radius_3km') driverRadiusKm.value = '3';
+  else if (dispatch.stage === 'radius_5km') driverRadiusKm.value = '5';
+  else if (dispatch.stage === 'all_online') driverRadiusKm.value = 'all';
+};
+
+const stopDispatchCountdown = () => { if (dispatchCountdownTimer) { clearInterval(dispatchCountdownTimer); dispatchCountdownTimer = null; } };
+const startDispatchCountdown = () => {
+  stopDispatchCountdown();
+  dispatchCountdownTimer = setInterval(() => {
+    if (stageSecondsRemaining.value == null) return;
+    if (stageSecondsRemaining.value > 0) stageSecondsRemaining.value -= 1;
+    if (stageSecondsRemaining.value === 0 && bookingStatus.value?.status === 'searching') {
+      pollRideStatus();
+      refreshNearbyDrivers({ silent: true });
+    }
+  }, 1000);
 };
 
 const dispatchStatusText = computed(() => {
@@ -611,11 +601,14 @@ const dispatchStatusText = computed(() => {
 
 const resetForm = () => {
   stopBookingStatusPolling();
+  stopDispatchCountdown();
   showDriversDialog.value = false;
   nearbyDrivers.value = [];
   sendingTo.value = null;
   dialogError.value = '';
   bookingStatus.value = null;
+  dispatchState.value = null;
+  stageSecondsRemaining.value = null;
   localPhone.value = '';
   firstName.value = '';
   lastName.value = '';
@@ -738,8 +731,7 @@ watch(
         if (acceptedDismissSec.value <= 0) {
           stopAcceptedDismiss();
           showDriversDialog.value = false;
-          autoDispatch.value = false;
-        }
+              }
       }, 1000);
     } else if (!accepted) {
       stopAcceptedDismiss();
@@ -1113,7 +1105,7 @@ onUnmounted(() => {
           <div>
             <div class="flex items-center gap-2">
               <BellRing class="h-5 w-5 text-emerald-600" />
-              <h3 class="font-black text-lg text-neutral-950 dark:text-white">Nearby Drivers (Realtime)</h3>
+              <h3 class="font-black text-lg text-neutral-950 dark:text-white">Dispatch Drivers (Realtime)</h3>
             </div>
             <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
               Booking <span class="font-mono font-bold">{{ bookingSuccess?.reference || bookingStatus?.reference || '' }}</span>
@@ -1149,20 +1141,9 @@ onUnmounted(() => {
                     class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
               <Loader2 v-if="sendingTo === 'all'" class="h-3.5 w-3.5 animate-spin" />
               <Send v-else class="h-3.5 w-3.5" />
-              Send all ({{ availableDriverCount }})
+              Send to All ({{ eligibleDrivers.length || availableDriverCount }})
             </button>
-            <button @click="sendNextAuto()" :disabled="sendingTo !== null || autoDispatchBusy || bookingStatus?.status !== 'searching'"
-                    class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/30 disabled:opacity-40 disabled:cursor-not-allowed">
-              <Loader2 v-if="autoDispatchBusy" class="h-3.5 w-3.5 animate-spin" />
-              <Navigation v-else class="h-3.5 w-3.5" />
-              Send next
-            </button>
-            <button @click="autoDispatch = !autoDispatch" :disabled="bookingStatus?.status !== 'searching'"
-                    class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                    :class="autoDispatch ? 'bg-amber-500 text-white border-amber-500' : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-amber-400'">
-              <span class="h-2 w-2 rounded-full" :class="autoDispatch ? 'bg-white animate-pulse' : 'bg-amber-500'"></span>
-              {{ autoDispatch ? 'Auto-dispatch ON' : 'Auto-dispatch' }}
-            </button>
+
             <button @click="cancelDispatchRide" :disabled="!bookingStatus || ['cancelled','completed','in_progress'].includes(bookingStatus?.status)"
                     class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-40 disabled:cursor-not-allowed">
               <X class="h-3.5 w-3.5" />
@@ -1173,7 +1154,7 @@ onUnmounted(() => {
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[11px] font-bold text-neutral-500 mr-1">Radius:</span>
-              <button v-for="r in [{v:'0.5',l:'500 m'},{v:'1',l:'1 km'},{v:'3',l:'3 km'},{v:'6',l:'6 km'},{v:'8',l:'8 km'},{v:'all',l:'All'}]" :key="r.v"
+              <button v-for="r in [{v:'1',l:'1 km'},{v:'3',l:'3 km'},{v:'5',l:'5 km'},{v:'all',l:'All online'}]" :key="r.v"
                       @click="driverRadiusKm = r.v; refreshNearbyDrivers({ silent: true })"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors"
                       :class="driverRadiusKm===r.v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700 hover:border-emerald-400'">

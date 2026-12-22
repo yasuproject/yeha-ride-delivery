@@ -7,6 +7,8 @@ use App\Models\Driver;
 use App\Models\DriverNotification;
 use App\Models\Ride;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -30,6 +32,13 @@ use Throwable;
  */
 class DispatchOfferService
 {
+    public const STAGE_SEQUENCE = [
+        ['stage' => 'radius_1km', 'radius_km' => 1.0, 'seconds' => 10],
+        ['stage' => 'radius_3km', 'radius_km' => 3.0, 'seconds' => 10],
+        ['stage' => 'radius_5km', 'radius_km' => 5.0, 'seconds' => 10],
+        ['stage' => 'all_online', 'radius_km' => null, 'seconds' => null],
+    ];
+
     protected AblyService $ably;
     protected FcmService $fcm;
     protected WalletService $walletService;
@@ -40,6 +49,77 @@ class DispatchOfferService
         $this->fcm = $fcm;
         $this->walletService = $walletService;
     }
+
+    public function dispatchState(Ride $ride): array
+    {
+        $stage = $this->normalizeStage((string) ($ride->dispatch_stage ?? ''));
+        if ($stage === null && $ride->status === 'searching') $stage = 'radius_1km';
+        $expiresAt = $ride->dispatch_stage_expires_at;
+        $secondsRemaining = ($expiresAt && in_array($stage, ['radius_1km','radius_3km','radius_5km'], true))
+            ? max(0, (int) now()->diffInSeconds($expiresAt, false)) : null;
+        $def = $stage ? $this->stageDef($stage) : null;
+        $radiusKm = $ride->dispatch_radius_km !== null ? (float) $ride->dispatch_radius_km : ($def['radius_km'] ?? null);
+        return [
+            'stage' => $stage,
+            'radiusKm' => $radiusKm,
+            'stageExpiresAt' => $expiresAt?->toIso8601String(),
+            'secondsRemaining' => $secondsRemaining,
+            'startedAt' => $ride->dispatch_search_started_at?->toIso8601String(),
+            'label' => $this->stageLabel($stage),
+            'manualOnly' => $stage === 'all_online',
+            'stages' => array_map(fn($s) => [
+                'stage'=>$s['stage'],'radiusKm'=>$s['radius_km'],'seconds'=>$s['seconds'],
+                'active'=>$s['stage']===$stage,'completed'=>$this->stageRank($s['stage']) < $this->stageRank($stage),
+            ], self::STAGE_SEQUENCE),
+        ];
+    }
+    protected function stageDef(string $stage): array { foreach(self::STAGE_SEQUENCE as $d){ if($d['stage']===$stage) return $d; } return self::STAGE_SEQUENCE[0]; }
+    protected function normalizeStage(string $stage): ?string { foreach(self::STAGE_SEQUENCE as $d){ if($d['stage']===$stage) return $stage; } return null; }
+    protected function nextStage(string $stage): string { $order=array_column(self::STAGE_SEQUENCE,'stage'); $idx=array_search($stage,$order,true); if($idx===false) return 'radius_1km'; return $order[min($idx+1,count($order)-1)]; }
+    protected function stageRank(?string $stage): int { $order=array_column(self::STAGE_SEQUENCE,'stage'); $idx=$stage?array_search($stage,$order,true):false; return $idx===false?-1:(int)$idx; }
+    protected function stageLabel(?string $stage): string { return match($stage){'radius_1km'=>'Searching within 1 km','radius_3km'=>'Searching within 3 km','radius_5km'=>'Searching within 5 km','all_online'=>'All online drivers - manual dispatch available',default=>'Dispatch search'}; }
+    protected function publishStageChanged(Ride $ride): void { try { $prefix=$this->ably->prefix(); $payload=['rideId'=>$ride->id,'reference'=>$ride->reference,'status'=>$ride->status,'dispatch'=>$this->dispatchState($ride)]; $this->ably->publish($prefix.':drivers','dispatch.stage.changed',$payload); $this->ably->publish($prefix.':drivers','DispatchSearchStageChanged',$payload); } catch (Throwable $e) { report($e); } }
+
+    public function advanceDispatchSearch(Ride $ride, bool $forceBroadcast = false): array
+    {
+        $rideId = $ride->id;
+        $result = ['rideId'=>$rideId,'changed'=>false,'offers'=>[]];
+        if ($ride->status !== 'searching') return $result;
+        $locked = DB::transaction(fn() => Ride::where('id',$rideId)->lockForUpdate()->first());
+        if (! $locked || $locked->status !== 'searching' || ! empty($locked->driver_id)) return $result;
+        $now = now();
+        $stage = $this->normalizeStage((string)($locked->dispatch_stage ?? ''));
+        $startedAt = $locked->dispatch_search_started_at ?: $now;
+        $expiresAt = $locked->dispatch_stage_expires_at;
+        $changed = false;
+        if ($stage === null) { $stage='radius_1km'; $expiresAt=$now->copy()->addSeconds(10); $changed=true; }
+        while (in_array($stage,['radius_1km','radius_3km','radius_5km'],true) && $expiresAt && $expiresAt->lte($now)) {
+            $stage = $this->nextStage($stage);
+            $expiresAt = $stage === 'all_online' ? null : $now->copy()->addSeconds(10);
+            $changed = true;
+        }
+        $def=$this->stageDef($stage); $radius=$def['radius_km'];
+        $updates=[];
+        if (! $locked->dispatch_search_started_at) $updates['dispatch_search_started_at']=$startedAt;
+        if ($locked->dispatch_stage !== $stage) $updates['dispatch_stage']=$stage;
+        $oldRadius = $locked->dispatch_radius_km !== null ? (float)$locked->dispatch_radius_km : null;
+        $newRadius = $radius !== null ? (float)$radius : null;
+        if ($oldRadius !== $newRadius) $updates['dispatch_radius_km']=$radius;
+        $oldExp=$locked->dispatch_stage_expires_at?->toIso8601String(); $newExp=$expiresAt?->toIso8601String();
+        if ($oldExp !== $newExp) $updates['dispatch_stage_expires_at']=$expiresAt;
+        if ($updates) { $locked->fill($updates); $locked->save(); $changed=true; }
+        $fresh=$locked->fresh() ?? $locked;
+        $state=$this->dispatchState($fresh);
+        $result['changed']=$changed; $result['dispatch']=$state;
+        if (in_array($fresh->dispatch_stage,['radius_1km','radius_3km','radius_5km'],true)) {
+            $ids = array_values(array_map(fn($e)=>$e['driver']->id, $this->eligibleDrivers($fresh, $state['radiusKm'])));
+            if ($ids) { $outcome=$this->offerToDrivers($fresh,$ids,$fresh->dispatch_stage,$state['radiusKm'],false); $result['offers']=$outcome['offers'] ?? []; }
+        }
+        if ($changed || $forceBroadcast) $this->publishStageChanged($fresh->fresh() ?? $fresh);
+        $result['dispatch']=$this->dispatchState($fresh->fresh() ?? $fresh);
+        return $result;
+    }
+
 
     /**
      * Offer the ride to the nearest eligible driver (automatic cascade).
@@ -53,19 +133,21 @@ class DispatchOfferService
         if ($ride->status !== 'searching') {
             return ['status' => 'not_searching', 'rideId' => $ride->id];
         }
-
-        $maxAttempts = max(1, (int) config('services.dispatch.max_attempts', 5));
+        $this->advanceDispatchSearch($ride);
+        $ride = $ride->fresh() ?? $ride;
+        $state = $this->dispatchState($ride);
+        $maxAttempts = max(1, (int) config('services.dispatch.max_attempts', 200));
         $exhausted = DispatchOffer::where('ride_id', $ride->id)->count() >= $maxAttempts;
         if ($exhausted) {
-            return ['status' => 'max_attempts', 'rideId' => $ride->id, 'attempts' => $maxAttempts];
+            return ['status' => 'max_attempts', 'rideId' => $ride->id, 'attempts' => $maxAttempts, 'dispatch' => $state];
         }
-
-        $candidate = $this->nearestDriver($ride);
+        $candidate = $this->nearestDriver($ride, ($state['stage'] === 'all_online') ? null : ($state['radiusKm'] ?? null));
         if (! $candidate) {
-            return ['status' => 'no_driver', 'rideId' => $ride->id];
+            return ['status' => 'no_driver', 'rideId' => $ride->id, 'dispatch' => $state];
         }
-
-        return $this->offerToDriver($ride, $candidate['driver'], $candidate['distance']);
+        $outcome = $this->offerToDriver($ride, $candidate['driver'], $candidate['distance'], $state['stage'] ?? null, $state['radiusKm'] ?? null);
+        $outcome['dispatch'] = $this->dispatchState($ride->fresh() ?? $ride);
+        return $outcome;
     }
 
     /**
@@ -75,63 +157,43 @@ class DispatchOfferService
      *
      * @return array<int, array{driver: Driver, distance: float}>
      */
-    public function eligibleDrivers(Ride $ride): array
+    public function eligibleDrivers(Ride $ride, ?float $radiusKm = null): array
     {
         $pickup = $ride->pickup;
         if (! is_array($pickup) || ! isset($pickup['lat'], $pickup['lng'])) {
             return [];
         }
-
         $staleSeconds = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
-
-        // Only block drivers with an active/pending or accepted offer. Expired/rejected
-        // drivers can be retried (manual retry / auto-dispatch fallback).
-        $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)
-            ->whereIn('status', ['pending', 'accepted'])
-            ->pluck('driver_id')->toArray();
-
+        $excludedDriverIds = DispatchOffer::where('ride_id', $ride->id)->pluck('driver_id')->toArray();
         $query = Driver::query()
-            ->select(['id','name','phone','plate_number','company_id','availability','active_trip_id','location','last_location_at','verification_status','wallet_balance','service_types'])
+            ->select(['id','name','phone','plate_number','company_id','availability','active_trip_id','location','last_location_at','last_heartbeat_at','verification_status','wallet_balance','service_types'])
             ->where('company_id', $ride->company_id)
             ->where('availability', 'online')
             ->whereNull('active_trip_id')
             ->whereNotNull('location')
+            ->whereNotNull('last_location_at')
             ->where('last_location_at', '>=', now()->subSeconds($staleSeconds))
             ->when($excludedDriverIds, fn (Builder $q) => $q->whereNotIn('id', $excludedDriverIds));
-
         $settings = $this->walletService->settingsFor($ride->company_id);
         if ($settings->wallet_enabled) {
             $query->where('wallet_balance', '>=', (float) $settings->minimum_trip_wallet_balance);
         }
-
         $driveType = (string) ($ride->drive_type ?? 'ride');
-        $maxRadiusKm = (float) config('services.dispatch.max_radius_km', 15.0);
-
+        $useRadius = $radiusKm !== null && $radiusKm > 0;
         return $query->get()
-            ->filter(function (Driver $driver) use ($pickup, $driveType, $maxRadiusKm) {
+            ->filter(function (Driver $driver) use ($pickup, $driveType, $radiusKm, $useRadius) {
                 $loc = $driver->location;
-                if (! is_array($loc) || ! isset($loc['lat'], $loc['lng'])) {
-                    return false;
-                }
-                if ($driver->verification_status && $driver->verification_status !== 'approved') {
-                    return false;
-                }
-                if (! $this->driverServes($driver, $driveType)) {
-                    return false;
-                }
+                if (! is_array($loc) || ! isset($loc['lat'], $loc['lng'])) return false;
+                if ($driver->verification_status && $driver->verification_status !== 'approved') return false;
+                if (! $this->driverServes($driver, $driveType)) return false;
                 $dist = FareCalculator::straightLineKm(['lat' => (float) $loc['lat'], 'lng' => (float) $loc['lng']], $pickup);
-                return $maxRadiusKm <= 0 || $dist <= $maxRadiusKm;
+                return ! $useRadius || $dist <= (float) $radiusKm;
             })
             ->map(fn (Driver $driver) => [
                 'driver' => $driver,
-                'distance' => FareCalculator::straightLineKm(
-                    ['lat' => (float) $driver->location['lat'], 'lng' => (float) $driver->location['lng']],
-                    $pickup
-                ),
+                'distance' => FareCalculator::straightLineKm(['lat' => (float) $driver->location['lat'], 'lng' => (float) $driver->location['lng']], $pickup),
             ])
-            ->sortBy('distance')
-            ->values()
-            ->all();
+            ->sortBy('distance')->values()->all();
     }
 
     /**
@@ -142,13 +204,15 @@ class DispatchOfferService
      * @param  array<int,string>  $driverIds
      * @return array<string,mixed>
      */
-    public function offerToDrivers(Ride $ride, array $driverIds): array
+    public function offerToDrivers(Ride $ride, array $driverIds, ?string $stage = null, ?float $radiusKm = null, bool $advanceSearch = true): array
     {
         if ($ride->status !== 'searching') {
             return ['status' => 'not_searching', 'rideId' => $ride->id, 'offers' => []];
         }
 
-        $eligible = $this->eligibleDrivers($ride);
+        if ($advanceSearch) { $this->advanceDispatchSearch($ride); $ride = $ride->fresh() ?? $ride; }
+        $state = $this->dispatchState($ride); $stage = $stage ?? ($state['stage'] ?? null); $radiusKm = $radiusKm ?? ($state['radiusKm'] ?? null);
+        $eligible = $this->eligibleDrivers($ride, $radiusKm);
         $byId = [];
         foreach ($eligible as $entry) {
             $byId[$entry['driver']->id] = $entry;
@@ -156,13 +220,13 @@ class DispatchOfferService
 
         $offers = [];
         $skipped = [];
-        foreach ($driverIds as $driverId) {
+        foreach (array_values(array_unique(array_filter($driverIds))) as $driverId) {
             if (! isset($byId[$driverId])) {
                 $skipped[] = $driverId;
                 continue;
             }
             try {
-                $outcome = $this->offerToDriver($ride, $byId[$driverId]['driver'], $byId[$driverId]['distance']);
+                $outcome = $this->offerToDriver($ride, $byId[$driverId]['driver'], $byId[$driverId]['distance'], $stage, $radiusKm);
                 if ($outcome['status'] === 'offered') {
                     $offers[] = $outcome;
                 } else {
@@ -179,7 +243,8 @@ class DispatchOfferService
             'rideId' => $ride->id,
             'reference' => $ride->reference,
             'offers' => $offers,
-            'skipped' => $skipped,
+            'skipped' => array_values(array_unique($skipped)),
+            'dispatch' => $this->dispatchState($ride->fresh() ?? $ride),
         ];
     }
 
@@ -193,10 +258,14 @@ class DispatchOfferService
         if ($ride->status !== 'searching') {
             return ['status' => 'not_searching', 'rideId' => $ride->id, 'offers' => []];
         }
-
-        $ids = array_column($this->eligibleDrivers($ride), 'driver.id');
-
-        return $this->offerToDrivers($ride, $ids);
+        $this->advanceDispatchSearch($ride);
+        $ride = $ride->fresh() ?? $ride;
+        $state = $this->dispatchState($ride);
+        $radius = ($state['stage'] === 'all_online') ? null : ($state['radiusKm'] ?? null);
+        $ids = array_map(fn ($e) => $e['driver']->id, $this->eligibleDrivers($ride, $radius));
+        $outcome = $this->offerToDrivers($ride, $ids, $state['stage'] ?? null, $radius, false);
+        $outcome['dispatch'] = $this->dispatchState($ride->fresh() ?? $ride);
+        return $outcome;
     }
 
     /**
@@ -205,10 +274,14 @@ class DispatchOfferService
      *
      * @return array<string,mixed>
      */
-    public function offerToDriver(Ride $ride, Driver $driver, ?float $distanceKm = null): array
+    public function offerToDriver(Ride $ride, Driver $driver, ?float $distanceKm = null, ?string $stage = null, ?float $radiusKm = null): array
     {
         if ($ride->status !== 'searching') {
             return ['status' => 'not_searching', 'rideId' => $ride->id];
+        }
+        $existing = DispatchOffer::where('ride_id', $ride->id)->where('driver_id', $driver->id)->first();
+        if ($existing) {
+            return ['status' => 'already_offered', 'rideId' => $ride->id, 'driverId' => $driver->id, 'offerId' => $existing->id];
         }
 
         $offerId = 'off_' . Str::lower(Str::random(12));
@@ -224,6 +297,7 @@ class DispatchOfferService
             'attempt' => (int) (DispatchOffer::where('ride_id', $ride->id)->max('attempt') ?? 0) + 1,
             'distance_km' => $distanceKm,
             'expires_at' => $expiry,
+            'meta' => array_filter(['stage' => $stage, 'radius_km' => $radiusKm]),
         ]);
 
         $payload = $this->offerPayload($ride->fresh() ?? $ride, $offer, $distanceKm);
@@ -251,6 +325,11 @@ class DispatchOfferService
                 'attempt' => $offer->attempt,
                 'distanceToPickupKm' => $distanceKm,
                 'expiresAt' => $expiry->toIso8601String(),
+                'stage' => $stage,
+                'radiusKm' => $radiusKm,
+            ]);
+            $this->ably->publish($prefix . ':drivers', 'DriverRequestSent', [
+                'rideId'=>$ride->id,'reference'=>$ride->reference,'driverId'=>$driver->id,'driverName'=>$driver->name,'offerId'=>$offer->id,'stage'=>$stage,'radiusKm'=>$radiusKm,'expiresAt'=>$expiry->toIso8601String(),
             ]);
         } catch (Throwable $e) {
             report($e);
@@ -351,6 +430,7 @@ class DispatchOfferService
             'passengerPhone' => $ride->passenger_phone,
             'pickup' => $ride->pickup,
             'destination' => $ride->destination,
+            'dispatch' => $this->dispatchState($ride),
         ];
 
         if ($ride->passenger_id) {
@@ -377,54 +457,29 @@ class DispatchOfferService
      */
     public function expireStaleOffers(): array
     {
-        $stats = ['expired' => 0, 'offered' => 0, 'exhausted' => 0];
-
-        $stale = DispatchOffer::where('status', 'pending')
-            ->where('expires_at', '<', now())
-            ->with('ride')
-            ->get();
-
+        $stats = ['expired' => 0, 'offered' => 0, 'exhausted' => 0, 'advanced' => 0];
+        $stale = DispatchOffer::where('status', 'pending')->where('expires_at', '<', now())->get();
         foreach ($stale as $offer) {
             try {
-                $offer->update(['status' => 'expired', 'responded_at' => now()]);
+                $updated = DispatchOffer::where('id', $offer->id)->where('status', 'pending')->update(['status' => 'expired', 'responded_at' => now()]);
+                if (! $updated) continue;
                 $stats['expired']++;
-
                 try {
                     $prefix = $this->ably->prefix();
-                    $this->ably->publish($prefix . ':driver:' . $offer->driver_id, 'trip.cancelled', [
-                        'rideId' => $offer->ride_id,
-                        'reason' => 'offer_expired',
-                    ]);
-                } catch (Throwable $e) {
-                    report($e);
-                }
-
-                // Expiry/cascade processing continues even if realtime is down.
-                $ride = $offer->ride;
-                if ($ride && $ride->status === 'searching') {
-                    // Only cascade automatically when no other driver is still
-                    // holding a pending offer (dispatcher-led manual mode keeps
-                    // control; the ride waits in Dispatch Center).
-                    $otherPending = DispatchOffer::where('ride_id', $ride->id)
-                        ->where('status', 'pending')
-                        ->where(function ($q) {
-                            $q->whereNull('expires_at')->orWhere('expires_at', '>=', now());
-                        })
-                        ->exists();
-                    if (! $otherPending) {
-                        $outcome = $this->offerNext($ride);
-                        if ($outcome['status'] === 'offered') {
-                            $stats['offered']++;
-                        } elseif ($outcome['status'] === 'max_attempts') {
-                            $stats['exhausted']++;
-                        }
-                    }
-                }
-            } catch (Throwable $e) {
-                report($e);
-            }
+                    $this->ably->publish($prefix . ':driver:' . $offer->driver_id, 'trip.cancelled', ['rideId' => $offer->ride_id, 'reason' => 'offer_expired']);
+                } catch (Throwable $e) { report($e); }
+            } catch (Throwable $e) { report($e); }
         }
-
+        $searching = Ride::where('status', 'searching')->get();
+        foreach ($searching as $ride) {
+            try {
+                $before = $ride->dispatch_stage;
+                $res = $this->advanceDispatchSearch($ride->fresh() ?? $ride);
+                $after = Ride::find($ride->id);
+                if (($after?->dispatch_stage) !== $before) $stats['advanced']++;
+                $stats['offered'] += count($res['offers'] ?? []);
+            } catch (Throwable $e) { report($e); }
+        }
         return $stats;
     }
 
@@ -433,9 +488,9 @@ class DispatchOfferService
      *
      * @return array{driver: Driver, distance: float}|null
      */
-    protected function nearestDriver(Ride $ride): ?array
+    protected function nearestDriver(Ride $ride, ?float $radiusKm = null): ?array
     {
-        $eligible = $this->eligibleDrivers($ride);
+        $eligible = $this->eligibleDrivers($ride, $radiusKm);
 
         return $eligible[0] ?? null;
     }

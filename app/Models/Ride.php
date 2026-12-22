@@ -39,6 +39,11 @@ class Ride extends Model
         'payment_method',
         'payment_status',
         'status',
+        'dispatch_stage',
+        'dispatch_radius_km',
+        'dispatch_stage_expires_at',
+        'dispatch_search_started_at',
+        'dispatch_last_notified_at',
         'source',
         'drive_type',
         'scheduled_for',
@@ -55,23 +60,25 @@ class Ride extends Model
     protected $casts = [
         'pickup' => 'array',
         'destination' => 'array',
+        'fare_breakdown' => 'array',
+        'final_breakdown' => 'array',
         'timeline' => 'array',
         'distance_km' => 'float',
         'duration_min' => 'integer',
-        'fare_breakdown' => 'array',
         'fare_amount' => 'float',
         'commission_amount' => 'float',
         'driver_earnings' => 'float',
+        'actual_distance_km' => 'float',
+        'actual_duration_sec' => 'integer',
         'scheduled_for' => 'datetime',
         'started_at' => 'datetime',
         'completed_at' => 'datetime',
         'synced_offline_at' => 'datetime',
-        'actual_distance_km' => 'float',
-        'actual_duration_sec' => 'integer',
-        'final_breakdown' => 'array',
+        'dispatch_radius_km' => 'float',
+        'dispatch_stage_expires_at' => 'datetime',
+        'dispatch_search_started_at' => 'datetime',
+        'dispatch_last_notified_at' => 'datetime',
     ];
-
-    protected $hidden = ['updated_at'];
 
     public function company(): BelongsTo
     {

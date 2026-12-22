@@ -205,18 +205,22 @@ class DispatchController extends Controller
             return $ride;
         });
 
-        // Post-commit: the Dispatch Center shows the online-driver dialog
-        // first and the dispatcher picks who receives the request, so no
-        // offer is sent automatically here. The nearby list rides along in
-        // the response so the dialog opens instantly (it refreshes itself
-        // while open over GET rides/{ride}/drivers).
         $isNew = (bool) ($ride->wasRecentlyCreated ?? false);
-        $nearbyDrivers = $isNew ? $this->nearbyDriverList($ride) : [];
+        $dispatch = null;
+        if ($isNew && $ride->status === 'searching') {
+            $dispatch = $this->offerService->advanceDispatchSearch($ride, true);
+            $ride = $ride->fresh() ?? $ride;
+        }
+        $dispatchState = $this->offerService->dispatchState($ride);
+        $radius = ($dispatchState['stage'] === 'all_online') ? null : ($dispatchState['radiusKm'] ?? null);
+        $nearbyDrivers = $this->nearbyDriverList($ride, $radius, '', 'all');
 
         return response()->json([
             'data' => $ride->toApiArray(),
             'duplicate' => ! $isNew,
             'drivers' => $nearbyDrivers,
+            'dispatch' => $dispatchState,
+            'dispatchResult' => $dispatch,
         ], 201);
     }
 
@@ -233,17 +237,35 @@ class DispatchController extends Controller
             return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
         }
 
+        $this->offerService->advanceDispatchSearch($ride);
+        $ride = $ride->fresh() ?? $ride;
+        $dispatch = $this->offerService->dispatchState($ride);
+
         $radiusKm = $request->query('radius_km');
+        $useStageDefault = ($radiusKm === null || $radiusKm === '');
         $radiusKm = ($radiusKm === null || $radiusKm === '' || $radiusKm === 'all') ? null : (float) $radiusKm;
+        if ($useStageDefault && $dispatch['stage'] !== 'all_online') {
+            $radiusKm = $dispatch['radiusKm'] !== null ? (float) $dispatch['radiusKm'] : $radiusKm;
+        }
         $q = trim((string) $request->query('q', ''));
         $status = trim((string) $request->query('status', 'all'));
+
+        $drivers = $this->nearbyDriverList($ride, $radiusKm, $q, $status);
 
         return response()->json([
             'data' => [
                 'rideId' => $ride->id,
                 'reference' => $ride->reference,
                 'status' => $ride->status,
-                'drivers' => $this->nearbyDriverList($ride, $radiusKm, $q, $status),
+                'dispatch' => $dispatch,
+                'radiusKm' => $radiusKm,
+                'counts' => [
+                    'all' => count($this->nearbyDriverList($ride, null, $q, 'all')),
+                    'online' => count($this->nearbyDriverList($ride, null, $q, 'online')),
+                    'on_trip' => count($this->nearbyDriverList($ride, null, $q, 'on_trip')),
+                    'eligible' => count(array_filter($drivers, fn ($d) => !empty($d['eligible']))),
+                ],
+                'drivers' => $drivers,
             ],
         ]);
     }
@@ -260,6 +282,7 @@ class DispatchController extends Controller
             'driverIds' => ['nullable', 'array'],
             'driverIds.*' => ['string'],
             'all' => ['nullable', 'boolean'],
+            'radiusKm' => ['nullable'],
         ]);
 
         $ride = Ride::where('id', $rideId)->first()
@@ -269,20 +292,30 @@ class DispatchController extends Controller
             return response()->json(['ok' => false, 'message' => 'Ride not found.'], 404);
         }
 
+        $this->offerService->advanceDispatchSearch($ride);
+        $ride = $ride->fresh() ?? $ride;
+        $dispatch = $this->offerService->dispatchState($ride);
+        $radius = ($dispatch['stage'] === 'all_online') ? null : ($dispatch['radiusKm'] ?? null);
+        if (array_key_exists('radiusKm', $data) && $data['radiusKm'] !== null && $data['radiusKm'] !== '' && $data['radiusKm'] !== 'all') {
+            $radius = (float) $data['radiusKm'];
+        }
+
         if (! empty($data['all'])) {
-            $outcome = $this->offerService->offerToAll($ride);
+            $outcome = $this->offerService->offerToDrivers($ride, array_map(fn($e) => $e['driver']->id, $this->offerService->eligibleDrivers($ride, $radius)), $dispatch['stage'] ?? null, $radius, false);
         } else {
             $ids = $data['driverIds'] ?? (isset($data['driverId']) ? [$data['driverId']] : []);
+            $ids = array_values(array_filter($ids));
             if ($ids === []) {
                 return response()->json(['ok' => false, 'message' => 'Pick at least one driver, or use send-all.'], 422);
             }
-            $outcome = $this->offerService->offerToDrivers($ride, $ids);
+            $outcome = $this->offerService->offerToDrivers($ride, $ids, $dispatch['stage'] ?? null, $radius, false);
         }
 
         if (($outcome['status'] ?? '') === 'not_searching') {
             return response()->json(['ok' => false, 'message' => 'This ride is no longer searching for a driver.'], 409);
         }
 
+        $outcome['dispatch'] = $this->offerService->dispatchState($ride->fresh() ?? $ride);
         return response()->json(['data' => $outcome]);
     }
 
@@ -303,6 +336,7 @@ class DispatchController extends Controller
             return response()->json(['ok' => false, 'message' => 'This ride is no longer searching for a driver.'], 409);
         }
 
+        $outcome['dispatch'] = $this->offerService->dispatchState($ride->fresh() ?? $ride);
         return response()->json(['data' => $outcome]);
     }
 
@@ -319,7 +353,7 @@ class DispatchController extends Controller
         $pickupLng = isset($pickup['lng']) ? (float) $pickup['lng'] : 0.0;
         $hasPickup = abs($pickupLat) > 0.0001 && abs($pickupLng) > 0.0001;
         $pickup = ['lat' => $pickupLat, 'lng' => $pickupLng];
-        $eligible = collect($this->offerService->eligibleDrivers($ride))->keyBy(fn($e) => $e['driver']->id);
+        $eligible = collect($this->offerService->eligibleDrivers($ride, $radiusKm))->keyBy(fn($e) => $e['driver']->id);
         $offeredIds = \App\Models\DispatchOffer::where('ride_id', $ride->id)
             ->whereIn('status', ['pending', 'accepted'])
             ->pluck('driver_id')->all();
@@ -461,12 +495,14 @@ class DispatchController extends Controller
             && ($offer->expires_at === null || $offer->expires_at->gte(now()));
         $pendingOffers = $offers->filter($isPending);
 
+        $dispatch = $this->offerService->dispatchState($ride);
         $data = [
             'rideId' => $ride->id,
             'reference' => $ride->reference,
             'status' => $ride->status,
             'driver' => null,
             'currentOffer' => null,
+            'dispatch' => $dispatch,
             'timeline' => array_values(is_array($ride->timeline) ? $ride->timeline : []),
             'offers' => $offers->map(function ($offer) use ($isPending) {
                 $pending = $isPending($offer);
@@ -528,13 +564,27 @@ class DispatchController extends Controller
             }
 
             $driverBase = Driver::query()->when($tenantId, fn($q) => $q->where('company_id', $tenantId));
+            $staleSeconds = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
+            $onlineQuery = (clone $driverBase)
+                ->where('availability', 'online')
+                ->whereNull('active_trip_id')
+                ->whereNotNull('last_location_at')
+                ->where('last_location_at', '>=', now()->subSeconds($staleSeconds));
+            $onTripQuery = (clone $driverBase)->where(function ($q) {
+                $q->whereIn('availability', ['on_trip', 'busy'])->orWhereNotNull('active_trip_id');
+            });
+            $online = $onlineQuery->count();
+            $onTrip = $onTripQuery->count();
+            $all = (clone $driverBase)->count();
+            $offline = max(0, $all - $online - $onTrip);
             return [
                 'active' => (clone $query)->whereIn('status', ['searching', 'accepted', 'driver_arriving', 'arrived', 'in_progress'])->count(),
                 'searching' => (clone $query)->where('status', 'searching')->count(),
                 'completedToday' => (clone $query)->where('status', 'completed')->where('created_at', '>=', now()->startOfDay())->count(),
-                'driversOnline' => (clone $driverBase)->where('availability', 'online')->count(),
-                'driversOnTrip' => (clone $driverBase)->whereIn('availability', ['on_trip', 'busy'])->count(),
-                'driversOffline' => (clone $driverBase)->where(function($q){ $q->whereNull('availability')->orWhere('availability', 'offline'); })->count(),
+                'driversAll' => $all,
+                'driversOnline' => $online,
+                'driversOnTrip' => $onTrip,
+                'driversOffline' => $offline,
             ];
         });
 
