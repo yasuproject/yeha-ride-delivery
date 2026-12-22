@@ -1,0 +1,102 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::disableForeignKeyConstraints();
+
+        // Remove dispatcher/call-center accounts and roles.
+        if (Schema::hasTable('users')) {
+            DB::table('users')->whereIn('role', ['dispatcher', 'call_center'])->delete();
+        }
+
+        if (Schema::hasTable('roles')) {
+            DB::table('roles')->whereIn('key', ['dispatcher', 'call_center'])->delete();
+
+            // Strip removed modules from remaining role permissions.
+            $roles = DB::table('roles')->get(['id', 'key', 'permissions']);
+            foreach ($roles as $role) {
+                $permissions = json_decode((string) ($role->permissions ?? '{}'), true);
+                if (!is_array($permissions)) {
+                    continue;
+                }
+                unset($permissions['dispatch'], $permissions['call_center']);
+                DB::table('roles')->where('id', $role->id)->update([
+                    'permissions' => json_encode($permissions),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        // Remove dispatch artifacts.
+        if (Schema::hasTable('dispatch_offers')) {
+            Schema::drop('dispatch_offers');
+        }
+
+        if (Schema::hasTable('rides')) {
+            $cols = [
+                'dispatch_stage',
+                'dispatch_radius_km',
+                'dispatch_stage_expires_at',
+                'dispatch_search_started_at',
+                'dispatch_last_notified_at',
+            ];
+            $drop = array_values(array_filter($cols, fn ($c) => Schema::hasColumn('rides', $c)));
+            if ($drop !== []) {
+                Schema::table('rides', function ($table) use ($drop) {
+                    $table->dropColumn($drop);
+                });
+            }
+        }
+
+        // Clear operational/demo data; keep admins, companies, roles, places, settings.
+        $clearTables = [
+            'personal_access_tokens',
+            'trip_route_points',
+            'sos_alerts',
+            'driver_notifications',
+            'driver_documents',
+            'driver_vehicles',
+            'driver_settings',
+            'driver_availability',
+            'support_tickets',
+            'ticket_notes',
+            'notification_campaigns',
+            'notification_templates',
+            'notifications',
+            'audit_logs',
+            'transactions',
+            'payout_requests',
+            'wallet_recharges',
+            'wallet_transactions',
+            'wallet_banks',
+            'deliveries',
+            'rides',
+            'passengers',
+            'drivers',
+        ];
+
+        foreach ($clearTables as $table) {
+            if (Schema::hasTable($table)) {
+                DB::table($table)->truncate();
+            }
+        }
+
+        // Keep only admin users.
+        if (Schema::hasTable('users')) {
+            DB::table('users')->whereNotIn('role', ['super_admin', 'company_admin'])->delete();
+        }
+
+        Schema::enableForeignKeyConstraints();
+    }
+
+    public function down(): void
+    {
+        // Irreversible cleanup migration.
+    }
+};

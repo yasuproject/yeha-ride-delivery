@@ -10,28 +10,41 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        $this->call(WalletBankSeeder::class);
         Schema::disableForeignKeyConstraints();
 
         foreach ([
             'personal_access_tokens',
-            'places',
-            'ticket_notes',
+            'trip_route_points',
+            'sos_alerts',
+            'driver_notifications',
+            'driver_documents',
+            'driver_vehicles',
+            'driver_settings',
+            'driver_availability',
             'support_tickets',
+            'ticket_notes',
             'notification_campaigns',
             'notification_templates',
+            'notifications',
             'audit_logs',
             'transactions',
             'payout_requests',
+            'wallet_recharges',
+            'wallet_transactions',
+            'wallet_banks',
             'deliveries',
             'rides',
+            'dispatch_offers',
             'passengers',
             'drivers',
+            'places',
             'users',
             'roles',
             'companies',
         ] as $table) {
-            DB::table($table)->truncate();
+            if (Schema::hasTable($table)) {
+                DB::table($table)->truncate();
+            }
         }
 
         Schema::enableForeignKeyConstraints();
@@ -40,14 +53,6 @@ class DatabaseSeeder extends Seeder
             CompanySeeder::class,
             RoleSeeder::class,
             UserSeeder::class,
-            DriverSeeder::class,
-            PassengerSeeder::class,
-            RideSeeder::class,
-            DeliverySeeder::class,
-            FinanceSeeder::class,
-            SupportSeeder::class,
-            NotificationSeeder::class,
-            AuditLogSeeder::class,
             PlaceSeeder::class,
         ]);
     }

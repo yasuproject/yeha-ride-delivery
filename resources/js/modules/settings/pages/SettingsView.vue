@@ -43,9 +43,9 @@ const savingAppUpdate = ref(false);
 
 const roles = ref([]);
 const users = ref([]);
-const userForm = ref({ name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' });
+const userForm = ref({ name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' });
 const editingUserId = ref(null);
-const selectedRoleKey = ref('dispatcher');
+const selectedRoleKey = ref('company_admin');
 const auditLogs = ref([]);
 
 const rbacModules = [
@@ -186,7 +186,7 @@ async function createUser() {
     }
     await settingsService.createUser({ ...userForm.value });
     toastStore.push({ title: 'User created', description: userForm.value.email, variant: 'success' });
-    userForm.value = { name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' };
+    userForm.value = { name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' };
     editingUserId.value = null;
     await loadUsers();
   } catch (e) {
@@ -196,12 +196,12 @@ async function createUser() {
 
 function startEditUser(u) {
   editingUserId.value = u.id;
-  userForm.value = { name: u.name || '', email: u.email || '', phone: u.phone || '', role: u.role || 'dispatcher', password: '', status: u.status || 'active' };
+  userForm.value = { name: u.name || '', email: u.email || '', phone: u.phone || '', role: u.role || 'company_admin', password: '', status: u.status || 'active' };
 }
 
 function cancelEditUser() {
   editingUserId.value = null;
-  userForm.value = { name: '', email: '', phone: '', role: 'dispatcher', password: '', status: 'active' };
+  userForm.value = { name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' };
 }
 
 async function toggleUserStatus(u) {

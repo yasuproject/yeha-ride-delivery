@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CompanyController;
@@ -39,32 +39,24 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/reset-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'resetPassword']);
         Route::post('drivers/profile', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'profile']);
         Route::post('drivers/profile/update', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'updateProfile']);
-    Route::get('app/update', [\App\Http\Controllers\Api\V1\AppUpdateController::class, 'show']);
+        Route::get('app/update', [\App\Http\Controllers\Api\V1\AppUpdateController::class, 'show']);
         Route::post('auth/change-password', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'changePassword']);
 
-        // Places: public read for destination suggestions. Management writes
-        // are staff-only and live in the authenticated dashboard routes.
         Route::get('places/categories', [PlaceController::class, 'categories']);
         Route::get('places', [PlaceController::class, 'index']);
         Route::get('places/{place}', [PlaceController::class, 'show']);
 
-        // Pricing and road routing for the start-trip quote. Both are public
-        // because they contain no passenger data, but they are rate limited.
         Route::get('fares', [FareController::class, 'index'])->middleware('throttle:60,1');
         Route::post('fares/estimate', [FareController::class, 'estimate'])->middleware('throttle:120,1');
         Route::post('routes/estimate', [RouteController::class, 'estimate'])->middleware('throttle:60,1');
     });
 
-    // Driver-app bookings and realtime availability. Authentication is the
-    // per-driver bearer token issued by public login, not staff sanctum.
     Route::middleware('driver.token')->prefix('driver')->group(function () {
         Route::post('location', [\App\Http\Controllers\Api\V1\DriverLocationController::class, 'update'])->middleware('throttle:120,1');
         Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
         Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
-        Route::get('passengers/lookup', [DriverPassengerController::class, 'lookup'])
-            ->middleware('throttle:120,1');
-        Route::post('passengers', [DriverPassengerController::class, 'store'])
-            ->middleware('throttle:60,1');
+        Route::get('passengers/lookup', [DriverPassengerController::class, 'lookup'])->middleware('throttle:120,1');
+        Route::post('passengers', [DriverPassengerController::class, 'store'])->middleware('throttle:60,1');
         Route::get('trips/{ride}', [DriverTripController::class, 'show'])->middleware('throttle:120,1');
         Route::post('trips/{ride}/start', [DriverTripController::class, 'start'])->middleware('throttle:60,1');
         Route::post('trips/{ride}/arriving', [DriverTripController::class, 'arriving'])->middleware('throttle:60,1');
@@ -78,11 +70,9 @@ Route::prefix('v1')->group(function () {
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 
-        // SOS alerts (driver app)
         Route::get('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'myAlerts']);
         Route::post('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'store'])->middleware('throttle:10,1');
 
-        // Driver app data (production; DB-backed)
         Route::get('bootstrap', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'bootstrap']);
         Route::get('summary', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'summary']);
         Route::get('notifications', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'notifications']);
@@ -102,26 +92,14 @@ Route::prefix('v1')->group(function () {
         Route::post('payouts', [\App\Http\Controllers\Api\V1\DriverAppController::class, 'requestPayout']);
         Route::post('device-token', [DeviceTokenController::class, 'storeDriverToken']);
 
-        // Driver wallet
         Route::get('wallet', [DriverWalletController::class, 'show']);
         Route::get('wallet/transactions', [DriverWalletController::class, 'transactions']);
         Route::get('wallet/banks', [DriverWalletController::class, 'banks']);
         Route::get('wallet/recharges', [DriverWalletController::class, 'recharges']);
         Route::post('wallet/recharge', [DriverWalletController::class, 'recharge']);
         Route::get('wallet/settings', [DriverWalletController::class, 'settings']);
-
-        // Dispatch Center telephone bookings: nearby-driver offers pushed via
-        // Ably/FCM, polled here as a fallback. Token-authenticated driver app.
-        Route::get('dispatch/offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
-        Route::post('dispatch/offers/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'acceptOffer']);
-        Route::post('dispatch/offers/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'rejectOffer']);
-    // Compatibility aliases requested by driver app notification actions / clients.
-    Route::post('requests/{ride}/accept', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'acceptOffer']);
-    Route::post('requests/{ride}/reject', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'rejectOffer']);
     });
 
-    // Same public place reads on the main API prefix so the driver app can use
-    // /api/v1/places without an auth token. Must stay outside auth:sanctum.
     Route::get('places/categories', [PlaceController::class, 'categories']);
     Route::get('places', [PlaceController::class, 'index']);
     Route::get('places/{place}', [PlaceController::class, 'show']);
@@ -132,7 +110,6 @@ Route::prefix('v1')->group(function () {
             Route::post('logout', [AuthController::class, 'logout']);
         });
 
-        // White-label tenant management
         Route::get('companies', [CompanyController::class, 'index']);
         Route::get('companies/{company}', [CompanyController::class, 'show']);
         Route::post('companies', [CompanyController::class, 'store']);
@@ -140,7 +117,6 @@ Route::prefix('v1')->group(function () {
         Route::post('companies/{company}/logo', [CompanyController::class, 'uploadLogo']);
         Route::patch('companies/{company}/status', [CompanyController::class, 'updateStatus']);
 
-        // Fleet & passengers
         Route::get('drivers', [DriverController::class, 'index']);
         Route::post('drivers', [DriverController::class, 'store']);
         Route::patch('drivers/{driver}', [DriverController::class, 'update']);
@@ -152,7 +128,6 @@ Route::prefix('v1')->group(function () {
         Route::post('passengers', [PassengerController::class, 'store']);
         Route::patch('passengers/{passenger}', [PassengerController::class, 'update']);
 
-        // Rides & deliveries
         Route::get('rides', [RideController::class, 'index']);
         Route::patch('rides/{ride}/status', [RideController::class, 'updateStatus']);
 
@@ -160,13 +135,11 @@ Route::prefix('v1')->group(function () {
         Route::post('deliveries', [DeliveryController::class, 'store']);
         Route::patch('deliveries/{delivery}', [DeliveryController::class, 'update']);
 
-        // Finance & wallet
         Route::get('finance/transactions', [FinanceController::class, 'transactions']);
         Route::get('wallet/payouts', [FinanceController::class, 'payouts']);
         Route::post('wallet/payouts/{payout}', [FinanceController::class, 'processPayout']);
         Route::post('wallet/entries', [FinanceController::class, 'storeEntry']);
 
-        // Support & notifications
         Route::get('support', [SupportController::class, 'index']);
         Route::post('support/{ticket}/notes', [SupportController::class, 'addNote']);
         Route::patch('support/{ticket}', [SupportController::class, 'updateStatus']);
@@ -177,35 +150,14 @@ Route::prefix('v1')->group(function () {
         Route::get('notification-templates', [NotificationController::class, 'templates']);
 
         Route::post('device-token', [DeviceTokenController::class, 'storeAdminToken']);
-
-        // Destination places (managed from the operations dashboard).
         Route::post('places', [PlaceController::class, 'store']);
         Route::patch('places/{place}', [PlaceController::class, 'update']);
         Route::delete('places/{place}', [PlaceController::class, 'destroy']);
-
-        // Fare management. Only authenticated staff can change pricing.
         Route::patch('fares/{category}', [FareController::class, 'update']);
 
-        // Dispatch Center
-        Route::prefix('dispatch')->group(function () {
-            Route::get('passengers/search', [\App\Http\Controllers\Api\V1\DispatchController::class, 'searchPassengers']);
-            Route::post('quotes', [\App\Http\Controllers\Api\V1\DispatchController::class, 'estimateQuote']);
-            Route::post('rides', [\App\Http\Controllers\Api\V1\DispatchController::class, 'storeRide']);
-            Route::get('rides/{ride}/status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'rideStatus']);
-            Route::get('rides/{ride}/drivers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers']);
-            Route::post('rides/{ride}/offer', [\App\Http\Controllers\Api\V1\DispatchController::class, 'sendOffer']);
-            Route::post('rides/{ride}/offer-next', [\App\Http\Controllers\Api\V1\DispatchController::class, 'offerNext']);
-            Route::get('stats', [\App\Http\Controllers\Api\V1\DispatchController::class, 'getStats']);
-            Route::get('offers', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'index']);
-            Route::post('rides/{ride}/assign', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'assign']);
-            Route::post('rides/{ride}/cancel', [\App\Http\Controllers\Api\V1\DriverDispatchController::class, 'cancel']);
-        });
-
-        // SOS alerts (admin)
         Route::get('sos-alerts', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'index']);
         Route::patch('sos-alerts/{id}', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'update']);
 
-        // Wallet management (admin)
         Route::get('admin/wallet/overview', [AdminWalletController::class, 'overview']);
         Route::get('admin/wallet/recharges', [AdminWalletController::class, 'recharges']);
         Route::post('admin/wallet/recharges/{id}/approve', [AdminWalletController::class, 'approve']);
@@ -219,7 +171,6 @@ Route::prefix('v1')->group(function () {
         Route::put('admin/wallet/banks/{id}', [AdminWalletController::class, 'updateBank']);
         Route::delete('admin/wallet/banks/{id}', [AdminWalletController::class, 'deleteBank']);
 
-        // RBAC, audit & settings
         Route::get('roles', [SettingController::class, 'roles']);
         Route::patch('roles/{roleKey}/permissions', [SettingController::class, 'togglePermission']);
         Route::get('users', [\App\Http\Controllers\Api\V1\UserController::class, 'index']);
@@ -235,9 +186,7 @@ Route::prefix('v1')->group(function () {
         Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);
         Route::put('settings/app-update', [SettingController::class, 'updateAppUpdateSettings']);
 
-        // Admin realtime (Ably)
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
         Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
     });
 });
-

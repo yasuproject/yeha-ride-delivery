@@ -9,13 +9,19 @@ class RoleSeeder extends Seeder
 {
     public function run(): void
     {
+        $allowed = ['super_admin', 'company_owner', 'company_admin', 'operations_manager', 'finance_manager', 'accountant', 'customer_support', 'driver_manager', 'auditor'];
+
         foreach (MockData::get('mockRoles') as $role) {
-            if (($role['key'] ?? '') === 'call_center') {
+            $key = $role['key'] ?? '';
+            if (!in_array($key, $allowed, true)) {
                 continue;
             }
+
             $permissions = $role['permissions'] ?? [];
+            unset($permissions['dispatch'], $permissions['call_center']);
+
             DB::table('roles')->updateOrInsert(
-                ['key' => $role['key']],
+                ['key' => $key],
                 [
                     'name' => $role['name'],
                     'description' => $role['description'] ?? null,
