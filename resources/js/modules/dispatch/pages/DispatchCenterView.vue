@@ -104,6 +104,9 @@ const driverQuery = ref('');
 const driverStatusFilter = ref('all'); // all | online | on_trip
 const hideStaleDrivers = ref(false);
 const onlyGpsDrivers = ref(false);
+const dispatchState = ref(null);
+const stageSecondsRemaining = ref(null);
+let dispatchCountdownTimer = null;
 
 // --- Stats ---
 const stats = ref(null);
@@ -414,7 +417,7 @@ const sendRequestToDriver = async (driver) => {
   }
 };
 
-const sendRequestToAll = async () => {
+const sendToAllOnline = async () => {
   const rideId = bookingSuccess.value?.id || bookingStatus.value?.rideId;
   if (!rideId || sendingTo.value) return;
   const count = availableDriverCount.value;
@@ -424,11 +427,12 @@ const sendRequestToAll = async () => {
   sendingTo.value = 'all';
   dialogError.value = '';
   try {
-    await dispatchService.sendOffer(rideId, { all: true });
+    const res = await dispatchService.sendOffer(rideId, { all: true, radiusKm: driverRadiusKm.value });
+    if (res?.dispatch) applyDispatchState(res.dispatch);
     await loadBookingStatus(rideId);
     await refreshNearbyDrivers({ silent: true });
   } catch (e) {
-    dialogError.value = e.response?.data?.message || 'Could not send request to all drivers.';
+    dialogError.value = e.response?.data?.message || e.response?.data?.error || 'Could not send request to all drivers.';
   } finally {
     sendingTo.value = null;
   }
@@ -496,6 +500,9 @@ const dispatchTimeline = computed(() => {
 const pendingOfferCount = computed(() => {
   return (bookingStatus.value?.offers || []).filter((o) => o.status === 'pending').length;
 });
+
+const eligibleDrivers = computed(() => (nearbyDrivers.value || []).filter((d) => !!d.eligible && !!d.online && !d.onTrip));
+const canSendAll = computed(() => bookingStatus.value?.status === 'searching' && !bookingStatus.value?.driver && eligibleDrivers.value.length > 0);
 
 const driverCounts = computed(() => {
   const list = nearbyDrivers.value || [];
@@ -1137,11 +1144,11 @@ onUnmounted(() => {
               <RefreshCw class="h-3.5 w-3.5" :class="driversLoading ? 'animate-spin' : ''" />
               Refresh
             </button>
-            <button @click="sendRequestToAll" :disabled="!availableDriverCount || sendingTo !== null || bookingStatus?.status !== 'searching'"
+            <button @click="sendToAllOnline" :disabled="!canSendAll || sendingTo !== null || bookingStatus?.status !== 'searching'"
                     class="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-sm">
               <Loader2 v-if="sendingTo === 'all'" class="h-3.5 w-3.5 animate-spin" />
               <Send v-else class="h-3.5 w-3.5" />
-              Send to All ({{ eligibleDrivers.length || availableDriverCount }})
+              Send to All ({{ eligibleDrivers.length }})
             </button>
 
             <button @click="cancelDispatchRide" :disabled="!bookingStatus || ['cancelled','completed','in_progress'].includes(bookingStatus?.status)"
