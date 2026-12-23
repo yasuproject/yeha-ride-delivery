@@ -98,6 +98,10 @@ Route::prefix('v1')->group(function () {
         Route::get('wallet/recharges', [DriverWalletController::class, 'recharges']);
         Route::post('wallet/recharge', [DriverWalletController::class, 'recharge']);
         Route::get('wallet/settings', [DriverWalletController::class, 'settings']);
+
+        Route::get('dispatch/offers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'driverOffers']);
+        Route::post('dispatch/offers/{rideId}/accept', [\App\Http\Controllers\Api\V1\DispatchController::class, 'accept']);
+        Route::post('dispatch/offers/{rideId}/reject', [\App\Http\Controllers\Api\V1\DispatchController::class, 'reject']);
     });
 
     Route::get('places/categories', [PlaceController::class, 'categories']);
@@ -131,6 +135,10 @@ Route::prefix('v1')->group(function () {
         Route::get('rides', [RideController::class, 'index']);
         Route::post('rides', [RideController::class, 'store']);
         Route::patch('rides/{ride}/status', [RideController::class, 'updateStatus']);
+        Route::get('dispatch/nearby-drivers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers']);
+        Route::post('rides/{ride}/dispatch', [\App\Http\Controllers\Api\V1\DispatchController::class, 'dispatch']);
+        Route::get('rides/{ride}/dispatch-status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'dispatchStatus']);
+        Route::post('rides/{ride}/cancel-dispatch', [\App\Http\Controllers\Api\V1\DispatchController::class, 'cancel']);
 
         Route::get('deliveries', [DeliveryController::class, 'index']);
         Route::post('deliveries', [DeliveryController::class, 'store']);

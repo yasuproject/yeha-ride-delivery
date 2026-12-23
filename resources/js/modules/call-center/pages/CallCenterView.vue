@@ -49,6 +49,7 @@ const form = reactive({
   lastName: '',
   pickup: null,
   destination: null,
+  serviceType: 'ride',
   category: '',
   paymentMethod: 'cash',
   driverId: '',
@@ -65,6 +66,20 @@ const formErrors = reactive({
 const clientRequestId = ref(newRequestId());
 const submitting = ref(false);
 const lastBooking = ref(null);
+
+// Smart dispatch dialog state
+const dispatchDialogOpen = ref(false);
+const dispatchRide = ref(null);
+const dispatchDrivers = ref([]);
+const dispatchCounts = ref({ '500m': 0, '1km': 0, '3km': 0, '5km': 0, all: 0 });
+const dispatchRadius = ref('all'); // '0.5','1','3','5','all'
+const dispatchLoading = ref(false);
+const dispatchSending = ref(false);
+const dispatchError = ref('');
+const dispatchAccepted = ref(null);
+const dispatchStatusValue = ref('');
+let dispatchPollTimer = null;
+let dispatchDriversTimer = null;
 
 // Passenger lookup state
 const passengerMatches = ref([]);
@@ -221,7 +236,8 @@ function resetForm(clearReceipt = false) {
   form.lastName = '';
   form.pickup = null;
   form.destination = null;
-  form.category = fareCategories.value[0]?.category || '';
+  form.serviceType = 'ride';
+  form.category = fareCategories.value.find((c) => c.category === 'ride_standard')?.category || fareCategories.value[0]?.category || '';
   form.paymentMethod = 'cash';
   form.driverId = '';
   form.notes = '';
@@ -238,6 +254,147 @@ function resetForm(clearReceipt = false) {
   if (clearReceipt) lastBooking.value = null;
 }
 
+function radiusKmValue() {
+  if (dispatchRadius.value === 'all') return null;
+  return Number(dispatchRadius.value);
+}
+
+async function loadNearbyDrivers() {
+  if (!dispatchRide.value?.pickup) return;
+  dispatchLoading.value = true;
+  dispatchError.value = '';
+  try {
+    const res = await callCenterService.nearbyDrivers(dispatchRide.value.pickup, radiusKmValue());
+    dispatchDrivers.value = Array.isArray(res?.data) ? res.data : [];
+    dispatchCounts.value = res?.counts || dispatchCounts.value;
+  } catch (err) {
+    console.error('Failed to load nearby drivers:', err);
+    dispatchError.value = err?.response?.data?.message || 'Failed to load nearby drivers.';
+  } finally {
+    dispatchLoading.value = false;
+  }
+}
+
+function stopDispatchPolling() {
+  if (dispatchPollTimer) { clearInterval(dispatchPollTimer); dispatchPollTimer = null; }
+  if (dispatchDriversTimer) { clearInterval(dispatchDriversTimer); dispatchDriversTimer = null; }
+}
+
+async function pollDispatchStatus() {
+  if (!dispatchRide.value?.id) return;
+  try {
+    const res = await callCenterService.dispatchStatus(dispatchRide.value.id);
+    const ride = res?.data || res?.ride || null;
+    if (ride) {
+      dispatchRide.value = { ...dispatchRide.value, ...ride };
+      dispatchStatusValue.value = ride.status || dispatchStatusValue.value;
+      if (ride.status === 'accepted' || ride.status === 'driver_assigned') {
+        dispatchAccepted.value = {
+          name: ride.driverName || ride.driver?.name || 'Driver',
+          phone: ride.driverPhone || ride.driver?.phone || '',
+          plateNumber: ride.driverPlate || ride.driver?.plateNumber || '',
+          vehicle: ride.driver?.vehicleModel || ride.driver?.vehicleType || '',
+          photo: ride.driver?.avatarUrl || null,
+          etaMin: null,
+        };
+        stopDispatchPolling();
+      } else if (ride.status === 'cancelled' || ride.status === 'completed') {
+        stopDispatchPolling();
+      }
+    }
+  } catch (err) {
+    console.warn('Dispatch status poll failed:', err);
+  }
+}
+
+function startDispatchPolling() {
+  stopDispatchPolling();
+  dispatchDriversTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && dispatchDialogOpen.value && !dispatchAccepted.value) {
+      loadNearbyDrivers();
+    }
+  }, 5000);
+  dispatchPollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && dispatchDialogOpen.value) {
+      pollDispatchStatus();
+    }
+  }, 3000);
+}
+
+async function openDispatchDialog(ride) {
+  dispatchRide.value = ride;
+  dispatchDialogOpen.value = true;
+  dispatchAccepted.value = null;
+  dispatchError.value = '';
+  dispatchStatusValue.value = ride?.status || 'pending';
+  dispatchRadius.value = 'all';
+  await loadNearbyDrivers();
+  startDispatchPolling();
+}
+
+function closeDispatchDialog(force = false) {
+  if (!force && dispatchRide.value && !dispatchAccepted.value && !['cancelled','completed','accepted'].includes(dispatchStatusValue.value)) {
+    // keep dialog open during active search unless forced
+  }
+  dispatchDialogOpen.value = false;
+  stopDispatchPolling();
+}
+
+async function sendRequestToDriver(driver) {
+  if (!dispatchRide.value?.id || !driver?.id || dispatchSending.value) return;
+  dispatchSending.value = true;
+  dispatchError.value = '';
+  try {
+    await callCenterService.dispatchRide(dispatchRide.value.id, {
+      driver_ids: [driver.id],
+      radius_km: radiusKmValue(),
+      all_eligible: false,
+    });
+    dispatchStatusValue.value = 'searching';
+    toastStore?.success?.(`Request sent to ${driver.name || 'driver'}.`);
+    await pollDispatchStatus();
+  } catch (err) {
+    dispatchError.value = err?.response?.data?.message || 'Failed to send request.';
+  } finally {
+    dispatchSending.value = false;
+  }
+}
+
+async function sendRequestToAll() {
+  if (!dispatchRide.value?.id || dispatchSending.value) return;
+  dispatchSending.value = true;
+  dispatchError.value = '';
+  try {
+    await callCenterService.dispatchRide(dispatchRide.value.id, {
+      driver_ids: [],
+      radius_km: radiusKmValue(),
+      all_eligible: true,
+    });
+    dispatchStatusValue.value = 'searching';
+    toastStore?.success?.('Request sent to all eligible nearby drivers.');
+    await pollDispatchStatus();
+  } catch (err) {
+    dispatchError.value = err?.response?.data?.message || 'Failed to send requests.';
+  } finally {
+    dispatchSending.value = false;
+  }
+}
+
+async function cancelDispatchBooking() {
+  if (!dispatchRide.value?.id) return;
+  const ok = window.confirm('Cancel this trip request? This will stop all pending driver requests.');
+  if (!ok) return;
+  try {
+    await callCenterService.cancelDispatch(dispatchRide.value.id, 'Cancelled by operator');
+    dispatchStatusValue.value = 'cancelled';
+    stopDispatchPolling();
+    toastStore?.success?.('Trip cancelled.');
+    dispatchDialogOpen.value = false;
+  } catch (err) {
+    dispatchError.value = err?.response?.data?.message || 'Failed to cancel trip.';
+  }
+}
+
 async function handleBookNow() {
   // Basic validation; booking flow can be extended server-side.
   formErrors.phone = normalizedPhone.value ? '' : 'Enter a valid Ethiopian phone number.';
@@ -249,17 +406,19 @@ async function handleBookNow() {
   submitting.value = true;
   try {
     const payload = {
+      phone: normalizedPhone.value,
       passengerPhone: normalizedPhone.value,
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
       passengerFirstName: form.firstName.trim(),
       passengerLastName: form.lastName.trim(),
       pickup: form.pickup,
       destination: form.destination,
+      serviceType: form.serviceType || 'ride',
       category: form.category || undefined,
       paymentMethod: form.paymentMethod || 'cash',
-      driverId: form.driverId || undefined,
       notes: form.notes || undefined,
       clientRequestId: clientRequestId.value,
-      fareAmount: fareBreakdown.value?.fareAmount || undefined,
       distanceKm: routeEstimate.value?.distanceKm || undefined,
       durationMin: routeEstimate.value?.durationMin || undefined,
     };
@@ -273,8 +432,10 @@ async function handleBookNow() {
       driverName: ride.driverName || '',
     };
     clientRequestId.value = newRequestId();
+    await openDispatchDialog(ride);
+    // Keep form values for context until dialog closes; reset now for next booking.
     resetForm(false);
-    toastStore?.success?.('Booking created.');
+    toastStore?.success?.('Booking created. Select drivers to send request.');
   } catch (err) {
     console.error('Booking failed:', err);
     toastStore?.error?.(err?.response?.data?.message || 'Failed to create booking.');
@@ -395,6 +556,19 @@ watch([() => form.pickup, () => form.destination, () => form.category, () => far
   recalculateRouteAndFare();
 });
 
+watch(() => dispatchRadius.value, () => {
+  if (dispatchDialogOpen.value) loadNearbyDrivers();
+});
+
+watch(() => form.serviceType, (type) => {
+  const map = { ride: 'ride_standard', delivery: 'delivery', carwash: 'carwash' };
+  const preferred = map[type];
+  const match = fareCategories.value.find((c) => c.category === preferred)
+    || (type === 'ride' ? fareCategories.value.find((c) => String(c.category || '').startsWith('ride')) : null)
+    || fareCategories.value[0];
+  if (match) form.category = match.category;
+});
+
 const mapDrivers = computed(() =>
   drivers.value
     .map((d) => {
@@ -475,6 +649,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearTimeout(passengerTimer);
   clearInterval(pollTimer);
+  stopDispatchPolling();
   unsubPresence?.();
   unsubDispatch?.();
   document.removeEventListener('mousedown', onDocumentMouseDown);
@@ -643,6 +818,16 @@ onBeforeUnmount(() => {
             <p v-if="formErrors.firstName" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{{ formErrors.firstName }}</p>
           </div>
 
+          <!-- Service Type -->
+          <div>
+            <label class="mb-1.5 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">Service Type</label>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" class="rounded-lg border px-3 py-2.5 text-xs font-bold transition-colors" :class="form.serviceType==='ride' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'" @click="form.serviceType='ride'">Ride</button>
+              <button type="button" class="rounded-lg border px-3 py-2.5 text-xs font-bold transition-colors" :class="form.serviceType==='delivery' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'" @click="form.serviceType='delivery'">Delivery</button>
+              <button type="button" class="rounded-lg border px-3 py-2.5 text-xs font-bold transition-colors" :class="form.serviceType==='carwash' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'" @click="form.serviceType='carwash'">CarWash</button>
+            </div>
+          </div>
+
           <!-- 3. PICKUP & DROP-OFF -->
           <div class="space-y-2 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 dark:border-neutral-800 dark:bg-neutral-950/50">
             <LocationAutocomplete
@@ -785,6 +970,125 @@ onBeforeUnmount(() => {
           </LeafletMap>
         </section>
 
+      </div>
+    </div>
+
+    <!-- Smart Dispatch Dialog -->
+    <div v-if="dispatchDialogOpen" class="fixed inset-0 z-[1200] flex items-center justify-center bg-neutral-950/55 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Dispatch booking">
+      <div class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+        <div class="flex items-start justify-between gap-3 border-b border-neutral-200 bg-gradient-to-r from-emerald-50 via-white to-amber-50 px-4 py-4 sm:px-6 dark:border-neutral-800 dark:from-emerald-500/10 dark:via-neutral-900 dark:to-amber-500/10">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-300">Smart Dispatch</p>
+            <h2 class="mt-1 font-display text-xl font-bold text-neutral-950 dark:text-white">Find Nearby Online Drivers</h2>
+            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+              Ride {{ dispatchRide?.reference || dispatchRide?.id || '' }} · {{ dispatchRide?.passengerName || '' }} · {{ dispatchRide?.pickup?.name || 'Pickup' }} → {{ dispatchRide?.destination?.name || 'Drop-off' }}
+            </p>
+          </div>
+          <button type="button" class="rounded-lg border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" @click="closeDispatchDialog(true)">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="grid min-h-0 flex-1 gap-0 lg:grid-cols-12">
+          <!-- Left: drivers -->
+          <div class="min-h-0 overflow-y-auto border-b border-neutral-200 p-4 sm:p-5 lg:col-span-8 lg:border-b-0 lg:border-r dark:border-neutral-800">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Search radius:</span>
+              <button v-for="r in [{label:'500m',value:'0.5',key:'500m'},{label:'1 km',value:'1',key:'1km'},{label:'3 km',value:'3',key:'3km'},{label:'5 km',value:'5',key:'5km'},{label:'All',value:'all',key:'all'}]" :key="r.value" type="button"
+                class="rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors"
+                :class="dispatchRadius===r.value ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'"
+                @click="dispatchRadius = r.value">
+                {{ r.label }} <span class="ml-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] tabular-nums">{{ dispatchCounts[r.key] ?? 0 }}</span>
+              </button>
+              <div class="ml-auto flex items-center gap-2">
+                <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                  {{ dispatchDrivers.length }} drivers
+                </span>
+                <button type="button" class="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800" @click="loadNearbyDrivers">
+                  <RefreshCw class="inline h-3.5 w-3.5" :class="{ 'animate-spin': dispatchLoading }" /> Refresh
+                </button>
+              </div>
+            </div>
+
+            <div v-if="dispatchError" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">{{ dispatchError }}</div>
+
+            <div class="mt-4 space-y-3">
+              <div v-if="dispatchLoading && dispatchDrivers.length === 0" class="rounded-xl border border-neutral-200 bg-neutral-50 p-6 text-center text-sm text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">Loading nearby online drivers...</div>
+              <div v-else-if="dispatchDrivers.length === 0" class="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-8 text-center dark:border-neutral-700 dark:bg-neutral-950">
+                <Car class="mx-auto h-8 w-8 text-neutral-400" />
+                <p class="mt-2 text-sm font-semibold text-neutral-800 dark:text-neutral-100">No online drivers in this radius</p>
+                <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Try a larger radius or wait for drivers to come online. The list updates automatically.</p>
+              </div>
+
+              <div v-for="driver in dispatchDrivers" :key="driver.id" class="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between dark:border-neutral-800 dark:bg-neutral-950/40">
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-100 text-sm font-bold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    <img v-if="driver.photo || driver.avatarUrl" :src="driver.photo || driver.avatarUrl" alt="" class="h-full w-full object-cover" />
+                    <span v-else>{{ (driver.name || 'D').slice(0,1).toUpperCase() }}</span>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <p class="truncate text-sm font-bold text-neutral-950 dark:text-white">{{ driver.name || 'Driver' }}</p>
+                      <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">ONLINE</span>
+                    </div>
+                    <p class="mt-0.5 truncate text-xs text-neutral-600 dark:text-neutral-400">
+                      {{ driver.vehicleModel || driver.vehicleType || 'Vehicle' }} · <span class="font-mono">{{ driver.plateNumber || '—' }}</span>
+                    </p>
+                    <div class="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-neutral-600 dark:text-neutral-400">
+                      <span>⭐ {{ Number(driver.rating || 0).toFixed(1) }}</span>
+                      <span>📍 {{ Number(driver.distanceKm || 0).toFixed(2) }} km</span>
+                      <span>⏱ ETA {{ driver.etaMin || 1 }} min</span>
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950" :disabled="dispatchSending || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToDriver(driver)">
+                  Send Request
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: actions/status -->
+          <div class="min-h-0 overflow-y-auto p-4 sm:p-5 lg:col-span-4">
+            <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/50">
+              <p class="text-xs font-semibold text-neutral-500 dark:text-neutral-400">Booking status</p>
+              <p class="mt-1 text-lg font-bold text-neutral-950 dark:text-white capitalize">{{ dispatchStatusValue || 'pending' }}</p>
+              <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">Requests go to selected drivers in real time. When one accepts, all others are cancelled automatically.</p>
+            </div>
+
+            <div class="mt-4 space-y-2">
+              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="dispatchSending || dispatchDrivers.length===0 || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToAll">
+                <Loader2 v-if="dispatchSending" class="h-4 w-4 animate-spin" />
+                Send Request to All ({{ dispatchDrivers.length }})
+              </button>
+              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300" :disabled="dispatchStatusValue==='cancelled' || dispatchStatusValue==='completed'" @click="cancelDispatchBooking">
+                Cancel Trip
+              </button>
+            </div>
+
+            <div v-if="dispatchAccepted" class="mt-4 overflow-hidden rounded-2xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+              <div class="bg-emerald-600 px-4 py-5 text-center text-white">
+                <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white/20">
+                  <CheckCircle2 class="h-8 w-8" />
+                </div>
+                <h3 class="mt-3 text-lg font-bold">Driver Accepted Your Request</h3>
+                <p class="mt-1 text-xs text-emerald-100">Other pending requests were cancelled automatically.</p>
+              </div>
+              <div class="space-y-2 p-4 text-sm">
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Driver</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.name }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Phone</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.phone || '—' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Vehicle</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.vehicle || '—' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Plate</span><span class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.plateNumber || '—' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Status</span><span class="font-semibold text-emerald-700 dark:text-emerald-300">Accepted</span></div>
+              </div>
+            </div>
+
+            <p class="mt-4 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              Live updates: nearby drivers refresh every 5s. Dispatch status refreshes every 3s. On acceptance, remaining pending offers are invalidated by the backend.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   </div>

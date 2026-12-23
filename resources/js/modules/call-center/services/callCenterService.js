@@ -175,4 +175,29 @@ export const callCenterService = {
     });
     return data;
   },
+
+  async nearbyDrivers(pickup, radiusKm = null) {
+    const params = {
+      pickup_lat: Number(pickup.lat),
+      pickup_lng: Number(pickup.lng),
+    };
+    if (radiusKm !== null && radiusKm !== undefined && radiusKm !== 'all') params.radius_km = radiusKm;
+    const { data } = await httpClient.get('/dispatch/nearby-drivers', { params });
+    return data;
+  },
+
+  async dispatchRide(rideId, payload) {
+    const { data } = await httpClient.post(`/rides/${encodeURIComponent(rideId)}/dispatch`, payload);
+    return data;
+  },
+
+  async dispatchStatus(rideId) {
+    const { data } = await httpClient.get(`/rides/${encodeURIComponent(rideId)}/dispatch-status`);
+    return data;
+  },
+
+  async cancelDispatch(rideId, reason = '') {
+    const { data } = await httpClient.post(`/rides/${encodeURIComponent(rideId)}/cancel-dispatch`, { reason: reason || undefined });
+    return data;
+  },
 };

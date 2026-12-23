@@ -79,4 +79,9 @@ class Driver extends Model
     {
         return $this->belongsTo(Company::class, 'company_id');
     }
+
+    public function rides()
+    {
+        return $this->hasMany(Ride::class, 'driver_id');
+    }
 }
