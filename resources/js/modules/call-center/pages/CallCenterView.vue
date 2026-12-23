@@ -13,8 +13,6 @@ import {
   Phone,
   RefreshCw,
   RotateCcw,
-  UserCheck,
-  UserPlus,
   Wallet,
   X,
 } from 'lucide-vue-next';
@@ -31,7 +29,7 @@ import {
 import { realtimeService } from '@/services/realtime';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
-import { formatCurrency, formatShortTime } from '@/utils/formatters';
+import { formatCurrency } from '@/utils/formatters';
 
 const { t } = useI18n();
 const tenantStore = useTenantStore();
@@ -88,7 +86,6 @@ const mapSelectionMode = ref(null); // 'pickup' | 'dropoff' | null
 const drivers = ref([]);
 const loadingFleet = ref(false);
 const loadingRides = ref(false);
-const lastSyncedAt = ref(null);
 
 let pollTimer = null;
 let unsubPresence = null;
@@ -185,7 +182,6 @@ onMounted(async () => {
     } else {
       loadDrivers();
     }
-    lastSyncedAt.value = new Date().toISOString();
   });
 
   unsubDispatch = realtimeService.on('dispatch:update', () => {
@@ -302,123 +298,72 @@ onBeforeUnmount(() => {
         </div>
 
         <form class="space-y-4" @submit.prevent="handleBookNow" novalidate>
-          <!-- 1. PHONE NUMBER FIRST -->
+          <!-- 1. PHONE NUMBER (FIRST FIELD) -->
           <div ref="phoneBoxRef" class="relative">
             <div class="mb-1 flex items-center justify-between gap-2">
-              <label for="cc-phone" class="flex items-center gap-1.5 text-xs font-bold text-neutral-900 dark:text-white">
-                <Phone class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              <label for="cc-phone" class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
                 <span>Phone Number</span>
                 <span class="text-red-500">*</span>
               </label>
-
-              <span
-                v-if="matchedPassenger"
-                class="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
-              >
-                <UserCheck class="h-3 w-3" />
-                Returning ({{ matchedPassenger.totalRides || 0 }})
+              <span v-if="matchedPassenger" class="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <CheckCircle2 class="h-3 w-3" />
+                Existing passenger ({{ matchedPassenger.totalRides || 0 }} rides)
               </span>
-              <span
-                v-else-if="normalizedPhone"
-                class="inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-              >
-                <UserPlus class="h-3 w-3" />
+              <span v-else-if="normalizedPhone" class="inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                <Phone class="h-3 w-3" />
                 New caller
               </span>
             </div>
-
-            <div class="relative">
+            <div class="relative flex items-center">
+              <span class="inline-flex h-[42px] items-center rounded-l-lg border border-r-0 border-neutral-300 bg-neutral-100 px-3 font-mono text-sm font-semibold text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100">+251</span>
               <input
                 id="cc-phone"
                 ref="phoneInputRef"
-                v-model="form.phone"
+                :value="form.phoneLocal"
                 type="tel"
-                inputmode="tel"
-                placeholder="0912 345 678 or +251..."
+                inputmode="numeric"
+                maxlength="9"
+                placeholder="9XXXXXXXX"
                 autocomplete="off"
-                class="w-full rounded-lg border bg-white py-2.5 pl-3 pr-9 font-mono text-sm font-semibold text-neutral-950 transition-colors focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white tabular-nums"
-                :class="formErrors.phone
-                  ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
-                  : normalizedPhone
-                    ? 'border-emerald-500 focus:border-emerald-500 focus:ring-emerald-500/20'
-                    : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700'"
+                class="w-full rounded-r-lg border bg-white py-2.5 pl-3 pr-9 font-mono text-sm font-semibold text-neutral-950 transition-colors focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white tabular-nums"
+                :class="formErrors.phone ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : normalizedPhone ? 'border-emerald-500 focus:border-emerald-500 focus:ring-emerald-500/20' : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700'"
                 @input="handlePhoneInput"
                 @focus="passengerMatches.length > 0 && (passengerDropdownOpen = true)"
               />
-              <div class="absolute inset-y-0 right-2.5 flex items-center">
+              <div class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center">
                 <Loader2 v-if="passengerSearching" class="h-4 w-4 animate-spin text-neutral-400" />
                 <CheckCircle2 v-else-if="normalizedPhone" class="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               </div>
             </div>
-
-            <p v-if="formErrors.phone" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-              {{ formErrors.phone }}
-            </p>
-            <p v-else-if="normalizedPhone && form.phone.trim() !== normalizedPhone" class="mt-1 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-              Saved as {{ normalizedPhone }}
-            </p>
-
-            <!-- Returning Passenger Lookup Dropdown -->
-            <ul
-              v-if="passengerDropdownOpen && passengerMatches.length > 0"
-              role="listbox"
-              aria-label="Matching passengers"
-              class="absolute left-0 right-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-lg border border-neutral-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
-            >
-              <li
-                v-for="p in passengerMatches"
-                :key="p.id"
-                role="option"
-                class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-amber-50 dark:hover:bg-amber-500/15"
-                @mousedown.prevent="applyPassenger(p)"
-              >
+            <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Enter 9 digits starting with 9 or 7 (0 is not needed after +251).</p>
+            <p v-if="formErrors.phone" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{{ formErrors.phone }}</p>
+            <ul v-if="passengerDropdownOpen && passengerMatches.length > 0" role="listbox" aria-label="Matching passengers" class="absolute left-0 right-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-lg border border-neutral-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
+              <li v-for="p in passengerMatches" :key="p.id" role="option" class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-amber-50 dark:hover:bg-amber-500/15" @mousedown.prevent="applyPassenger(p)">
                 <div class="min-w-0">
                   <div class="truncate font-bold text-neutral-950 dark:text-white">{{ p.name }}</div>
                   <div class="font-mono text-[11px] text-neutral-600 dark:text-neutral-400 tabular-nums">{{ p.phone }}</div>
                 </div>
-                <span class="shrink-0 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 tabular-nums">
-                  {{ p.totalRides || 0 }} rides
-                </span>
+                <span class="shrink-0 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 tabular-nums">{{ p.totalRides || 0 }} rides</span>
               </li>
             </ul>
           </div>
 
           <!-- 2. FIRST NAME & LAST NAME -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <div>
-              <label for="cc-first-name" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                First Name <span class="text-red-500">*</span>
-              </label>
-              <input
-                id="cc-first-name"
-                v-model="form.firstName"
-                type="text"
-                placeholder="e.g. Abel"
-                autocomplete="given-name"
-                class="w-full rounded-lg border bg-white px-3 py-2.5 text-sm font-medium text-neutral-950 focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white"
-                :class="formErrors.firstName
-                  ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
-                  : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700'"
-                @input="formErrors.firstName = ''"
-              />
-              <p v-if="formErrors.firstName" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-                {{ formErrors.firstName }}
-              </p>
+          <div>
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">Passenger Name <span class="text-red-500">*</span></label>
+              <button v-if="nameLocked" type="button" class="inline-flex items-center gap-1 rounded border border-neutral-300 px-2 py-0.5 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800" @click="unlockName"><Pencil class="h-3 w-3" />Edit</button>
+              <span v-else-if="matchedPassenger" class="inline-flex items-center gap-1 text-[10px] font-semibold text-neutral-500 dark:text-neutral-400"><Lock class="h-3 w-3" /> Saved passenger</span>
             </div>
-
-            <div>
-              <label for="cc-last-name" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                Last Name
-              </label>
-              <input
-                id="cc-last-name"
-                v-model="form.lastName"
-                type="text"
-                placeholder="e.g. Tekle"
-                autocomplete="family-name"
-                class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-medium text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              />
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <input id="cc-first-name" v-model="form.firstName" type="text" placeholder="First name" autocomplete="given-name" :readonly="nameLocked" class="w-full rounded-lg border bg-white px-3 py-2.5 text-sm font-medium text-neutral-950 focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white" :class="[formErrors.firstName ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700', nameLocked ? 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300 cursor-not-allowed' : '']" @input="formErrors.firstName = ''" />
+              </div>
+              <div>
+                <input id="cc-last-name" v-model="form.lastName" type="text" placeholder="Last name" autocomplete="family-name" :readonly="nameLocked" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-medium text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" :class="nameLocked ? 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300 cursor-not-allowed' : ''" />
+              </div>
             </div>
+            <p v-if="formErrors.firstName" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{{ formErrors.firstName }}</p>
           </div>
 
           <!-- 3. PICKUP & DROP-OFF -->
@@ -463,45 +408,20 @@ onBeforeUnmount(() => {
             />
           </div>
 
-          <!-- 4. VEHICLE CATEGORY (when multiple active) & PAYMENT METHOD -->
-          <div class="grid gap-2.5" :class="fareCategories.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'">
-            <div v-if="fareCategories.length > 1">
-              <label for="cc-category" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                Ride Category
-              </label>
-              <select
-                id="cc-category"
-                v-model="form.category"
-                class="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              >
-                <option v-for="cat in fareCategories" :key="cat.category" :value="cat.category">
-                  {{ cat.label }} ({{ Number(cat.perKm).toFixed(0) }}/km)
-                </option>
-              </select>
-            </div>
-
-            <div>
-              <span class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                Payment Method
-              </span>
-              <div class="grid grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800" role="radiogroup" aria-label="Payment method">
-                <button
-                  v-for="opt in paymentOptions"
-                  :key="opt.key"
-                  type="button"
-                  role="radio"
-                  :aria-checked="form.paymentMethod === opt.key"
-                  class="inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
-                  :class="form.paymentMethod === opt.key
-                    ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white'
-                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white'"
-                  @click="form.paymentMethod = opt.key"
-                >
-                  <component :is="opt.icon" class="h-3.5 w-3.5" />
-                  <span>{{ opt.label }}</span>
-                </button>
-              </div>
-            </div>
+          <!-- 4. VEHICLE CATEGORY (when multiple active) -->
+          <div v-if="fareCategories.length > 1">
+            <label for="cc-category" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+              Ride Category
+            </label>
+            <select
+              id="cc-category"
+              v-model="form.category"
+              class="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+            >
+              <option v-for="cat in fareCategories" :key="cat.category" :value="cat.category">
+                {{ cat.label }} ({{ Number(cat.perKm).toFixed(0) }}/km)
+              </option>
+            </select>
           </div>
 
           <!-- 5. DISTANCE, DURATION, PRICE & CALCULATION BREAKDOWN -->
@@ -511,45 +431,6 @@ onBeforeUnmount(() => {
             :loading="calculating"
             :currency="activeCurrency"
           />
-
-          <!-- 6. OPTIONAL DRIVER ASSIGNMENT & NOTES -->
-          <div class="space-y-2.5">
-            <div>
-              <label for="cc-driver" class="mb-1 flex items-center justify-between text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                <span>Assign Online Driver (Optional)</span>
-                <span class="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  {{ onlineAssignableDrivers.length }} online
-                </span>
-              </label>
-              <select
-                id="cc-driver"
-                v-model="form.driverId"
-                class="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-xs font-medium text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              >
-                <option value="">Unassigned (Pending dispatch)</option>
-                <option v-for="drv in onlineAssignableDrivers" :key="drv.id" :value="drv.id">
-                  {{ drv.name }} · {{ drv.plateNumber || 'No plate' }} (Online)
-                </option>
-              </select>
-              <p v-if="selectedDriver" class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                {{ selectedDriver.vehicleModel }} · {{ selectedDriver.phone }}
-              </p>
-            </div>
-
-            <div>
-              <label for="cc-notes" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                Note for Driver (Optional)
-              </label>
-              <input
-                id="cc-notes"
-                v-model="form.notes"
-                type="text"
-                maxlength="500"
-                placeholder="Landmark, gate color, caller instructions…"
-                class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              />
-            </div>
-          </div>
 
           <!-- 7. BOOK NOW & RESET ACTIONS -->
           <div class="flex items-center gap-2 pt-1">
@@ -592,11 +473,9 @@ onBeforeUnmount(() => {
             :drivers="mapDrivers"
             :selection-mode="mapSelectionMode"
             :draggable-pins="true"
-            :selected-driver-id="form.driverId"
             @select-location="handleMapClick"
             @move-pickup="handleMovePickup"
             @move-destination="handleMoveDestination"
-            @select-driver="handleMapDriverClick"
           >
             <template #overlay>
               <!-- Picking mode helper banner -->
@@ -665,159 +544,6 @@ onBeforeUnmount(() => {
           </LeafletMap>
         </section>
 
-        <!-- Bottom Tabbed Panel: Live Drivers (Online / On Trip) & Recent Call Center Bookings -->
-        <section class="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-2.5 dark:border-neutral-800">
-            <div class="flex items-center gap-1" role="tablist" aria-label="Call center monitoring tabs">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="rightTab === 'drivers'"
-                class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors"
-                :class="rightTab === 'drivers'
-                  ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
-                  : 'text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'"
-                @click="rightTab = 'drivers'"
-              >
-                <Car class="h-3.5 w-3.5" />
-                <span>Live Fleet</span>
-                <span class="font-mono text-[11px] opacity-80 tabular-nums">
-                  {{ onlineDriversCount + onTripDriversCount }}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="rightTab === 'bookings'"
-                class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors"
-                :class="rightTab === 'bookings'
-                  ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
-                  : 'text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'"
-                @click="rightTab = 'bookings'"
-              >
-                <Phone class="h-3.5 w-3.5" />
-                <span>Recent Bookings</span>
-                <span class="font-mono text-[11px] opacity-80 tabular-nums">
-                  {{ recentRides.length }}
-                </span>
-              </button>
-            </div>
-
-            <span v-if="lastSyncedAt" class="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-              Updated {{ formatShortTime(lastSyncedAt) }}
-            </span>
-          </div>
-
-          <!-- Live Fleet Tab (Online & On Trip) -->
-          <LiveDriversPanel
-            v-if="rightTab === 'drivers'"
-            :drivers="drivers"
-            :pickup="form.pickup"
-            :selected-driver-id="form.driverId"
-            :loading="loadingFleet"
-            @assign="assignDriver"
-            @focus-driver="focusDriverOnMap"
-          />
-
-          <!-- Recent Bookings Tab -->
-          <div v-else class="space-y-3">
-            <div class="flex items-center gap-1 rounded-lg bg-neutral-100 p-1 w-fit dark:bg-neutral-800">
-              <button
-                type="button"
-                class="rounded-md px-2.5 py-1 text-xs font-semibold"
-                :class="bookingsFilter === 'call_center'
-                  ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white'
-                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300'"
-                @click="bookingsFilter = 'call_center'"
-              >
-                Call Center
-              </button>
-              <button
-                type="button"
-                class="rounded-md px-2.5 py-1 text-xs font-semibold"
-                :class="bookingsFilter === 'all'
-                  ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white'
-                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300'"
-                @click="bookingsFilter = 'all'"
-              >
-                All Rides
-              </button>
-            </div>
-
-            <div v-if="loadingRides && displayedRides.length === 0" class="space-y-2">
-              <div v-for="i in 3" :key="i" class="h-14 animate-pulse rounded-lg bg-neutral-100 dark:bg-neutral-800" />
-            </div>
-
-            <div
-              v-else-if="displayedRides.length === 0"
-              class="rounded-xl border border-dashed border-neutral-300 py-8 text-center text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400"
-            >
-              No {{ bookingsFilter === 'call_center' ? 'call center ' : '' }}bookings yet.
-            </div>
-
-            <div v-else class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-neutral-200 text-xs dark:divide-neutral-800">
-                <thead>
-                  <tr class="text-left text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    <th class="py-2 pr-3">Ref</th>
-                    <th class="py-2 pr-3">Passenger</th>
-                    <th class="py-2 pr-3">Route</th>
-                    <th class="py-2 pr-3">Driver</th>
-                    <th class="py-2 pr-3 text-right">Fare</th>
-                    <th class="py-2 pr-3">Status</th>
-                    <th class="py-2 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                  <tr
-                    v-for="ride in displayedRides"
-                    :key="ride.id"
-                    class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40"
-                  >
-                    <td class="whitespace-nowrap py-2.5 pr-3">
-                      <div class="font-mono font-bold text-neutral-950 dark:text-white">{{ ride.reference }}</div>
-                      <div class="text-[10px] text-neutral-500 tabular-nums">{{ formatShortTime(ride.createdAt) }}</div>
-                    </td>
-                    <td class="whitespace-nowrap py-2.5 pr-3">
-                      <div class="font-semibold text-neutral-900 dark:text-white">{{ ride.passengerName }}</div>
-                      <div class="font-mono text-[10px] text-neutral-500 tabular-nums">{{ ride.passengerPhone }}</div>
-                    </td>
-                    <td class="max-w-[200px] py-2.5 pr-3">
-                      <div class="truncate text-neutral-800 dark:text-neutral-200">
-                        {{ ride.pickup?.name || '—' }} → {{ ride.destination?.name || '—' }}
-                      </div>
-                      <div class="font-mono text-[10px] text-neutral-500 tabular-nums">
-                        {{ Number(ride.distanceKm || 0).toFixed(2) }} km · {{ Math.round(Number(ride.durationMin || 0)) }} min
-                      </div>
-                    </td>
-                    <td class="whitespace-nowrap py-2.5 pr-3 text-neutral-700 dark:text-neutral-300">
-                      {{ ride.driverName || 'Unassigned' }}
-                    </td>
-                    <td class="whitespace-nowrap py-2.5 pr-3 text-right font-mono font-bold text-neutral-950 dark:text-white tabular-nums">
-                      {{ formatCurrency(ride.fareAmount || 0, ride.currency || activeCurrency) }}
-                    </td>
-                    <td class="whitespace-nowrap py-2.5 pr-3">
-                      <StatusLabel :status="ride.status" />
-                    </td>
-                    <td class="whitespace-nowrap py-2.5 text-right">
-                      <button
-                        v-if="['pending', 'searching', 'driver_assigned'].includes(ride.status)"
-                        type="button"
-                        class="rounded border border-red-200 px-2 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
-                        :disabled="cancellingRideId === ride.id"
-                        @click="cancelRide(ride)"
-                      >
-                        Cancel
-                      </button>
-                      <span v-else class="text-[10px] text-neutral-400">—</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
       </div>
     </div>
   </div>
