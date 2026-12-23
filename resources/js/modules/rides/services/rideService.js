@@ -14,6 +14,23 @@ export const rideService = {
     return structuredClone(ridesState.filter((r) => r.companyId === companyId));
   },
 
+  async create(payload) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.post('/rides', payload);
+      return data;
+    }
+    const created = {
+      id: `ride_${Date.now()}`,
+      reference: `YH-MOCK-${Math.floor(10000 + Math.random() * 90000)}`,
+      ...payload,
+      status: payload.driverId ? 'driver_assigned' : 'pending',
+      source: 'call_center',
+      createdAt: new Date().toISOString(),
+    };
+    ridesState.unshift(created);
+    return { data: structuredClone(created) };
+  },
+
   async updateStatus(rideId, status, actorName, note) {
     if (appEnv.apiMode === 'laravel') {
       const { data } = await httpClient.patch(`/rides/${rideId}/status`, { status, note });

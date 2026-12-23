@@ -129,6 +129,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('passengers/{passenger}', [PassengerController::class, 'update']);
 
         Route::get('rides', [RideController::class, 'index']);
+        Route::post('rides', [RideController::class, 'store']);
         Route::patch('rides/{ride}/status', [RideController::class, 'updateStatus']);
 
         Route::get('deliveries', [DeliveryController::class, 'index']);
