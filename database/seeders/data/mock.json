@@ -816,7 +816,7 @@
       "name": "Call Center",
       "description": "Call center staff. Can manage passengers and create/support ride requests (UI to be integrated).",
       "isSystem": true,
-      "defaultRoute": "/admin",
+      "defaultRoute": "/call-center",
       "permissions": {
         "super_admin_dashboard": [],
         "companies": [],
@@ -847,7 +847,10 @@
         "reports": [],
         "settings": [],
         "rbac": [],
-        "audit_logs": []
+        "audit_logs": [],
+        "call_center": [
+          "view"
+        ]
       }
     }
   ],

@@ -50,6 +50,7 @@ const auditLogs = ref([]);
 
 const rbacModules = [
   'company_dashboard',
+  'call_center',
   'drivers',
   'passengers',
   'rides',
