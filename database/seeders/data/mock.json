@@ -810,6 +810,45 @@
           "export"
         ]
       }
+    },
+    {
+      "key": "call_center",
+      "name": "Call Center",
+      "description": "Call center staff. Can manage passengers and create/support ride requests (UI to be integrated).",
+      "isSystem": true,
+      "defaultRoute": "/admin",
+      "permissions": {
+        "super_admin_dashboard": [],
+        "companies": [],
+        "company_dashboard": [
+          "view"
+        ],
+        "drivers": [
+          "view"
+        ],
+        "passengers": [
+          "view",
+          "create",
+          "edit"
+        ],
+        "rides": [
+          "view",
+          "create",
+          "edit"
+        ],
+        "deliveries": [],
+        "finance": [],
+        "support": [
+          "view",
+          "create",
+          "edit"
+        ],
+        "notifications": [],
+        "reports": [],
+        "settings": [],
+        "rbac": [],
+        "audit_logs": []
+      }
     }
   ],
   "mockSupportTickets": [],

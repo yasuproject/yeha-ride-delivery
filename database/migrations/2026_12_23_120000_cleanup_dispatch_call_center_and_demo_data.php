@@ -10,13 +10,13 @@ return new class extends Migration
     {
         Schema::disableForeignKeyConstraints();
 
-        // Remove dispatcher/call-center accounts and roles.
+        // Remove dispatcher accounts/role. Keep call_center role (no dispatch UI/integration yet).
         if (Schema::hasTable('users')) {
-            DB::table('users')->whereIn('role', ['dispatcher', 'call_center'])->delete();
+            DB::table('users')->whereIn('role', ['dispatcher'])->delete();
         }
 
         if (Schema::hasTable('roles')) {
-            DB::table('roles')->whereIn('key', ['dispatcher', 'call_center'])->delete();
+            DB::table('roles')->whereIn('key', ['dispatcher'])->delete();
 
             // Strip removed modules from remaining role permissions.
             $roleKeyColumn = Schema::hasColumn('roles', 'key') ? 'key' : (Schema::hasColumn('roles', 'id') ? 'id' : null);
@@ -98,9 +98,9 @@ return new class extends Migration
             }
         }
 
-        // Keep only admin users.
+        // Keep only admin/call-center users.
         if (Schema::hasTable('users')) {
-            DB::table('users')->whereNotIn('role', ['super_admin', 'company_admin'])->delete();
+            DB::table('users')->whereNotIn('role', ['super_admin', 'company_admin', 'call_center'])->delete();
         }
 
         Schema::enableForeignKeyConstraints();

@@ -9,7 +9,7 @@ class RoleSeeder extends Seeder
 {
     public function run(): void
     {
-        $allowed = ['super_admin', 'company_owner', 'company_admin', 'operations_manager', 'finance_manager', 'accountant', 'customer_support', 'driver_manager', 'auditor'];
+        $allowed = ['super_admin', 'company_owner', 'company_admin', 'operations_manager', 'finance_manager', 'accountant', 'customer_support', 'driver_manager', 'auditor', 'call_center'];
 
         foreach (MockData::get('mockRoles') as $role) {
             $key = $role['key'] ?? '';
