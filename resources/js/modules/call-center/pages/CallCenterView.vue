@@ -306,103 +306,93 @@ const offlineDriversCount = computed(() =>
   Math.max(0, drivers.value.length - onlineDriversCount.value - onTripDriversCount.value)
 );
 
-watch([form.pickup, form.destination], async () => {
+function buildFareBreakdown(route, cat) {
+  const dist = Math.max(0, Number(route?.distanceKm || 0));
+  const dur = Math.max(1, Math.round(Number(route?.durationMin || 0)));
+  const base = Number(cat?.baseFare || 0);
+  const perKm = Number(cat?.perKm || 0);
+  const perMin = Number(cat?.perMinute || 0);
+  const distFare = Number((dist * perKm).toFixed(2));
+  const timeFare = Number((dur * perMin).toFixed(2));
+  const subtotal = Number((base + distFare + timeFare).toFixed(2));
+  const minimumFare = Number(cat?.minimumFare || 0);
+  const fareAmount = Math.max(subtotal, minimumFare);
+  const commissionPercent = Number(cat?.commissionPercent || 0);
+  const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
+  const driverEarnings = Number(((commissionPercent / 100) * fareAmount).toFixed(2));
+  return {
+    currency: cat?.currency || 'ETB',
+    category: cat?.category || 'ride_standard',
+    label: cat?.label || 'Standard',
+    distanceKm: Number(dist.toFixed(2)),
+    durationMin: dur,
+    baseFare: base,
+    perKm,
+    perMinute: perMin,
+    distanceFare: distFare,
+    timeFare,
+    subtotal,
+    minimumFare,
+    fareAmount,
+    commissionPercent,
+    commissionAmount,
+    driverEarnings,
+    source: route?.source || 'estimate',
+    approximate: Boolean(route?.approximate),
+  };
+}
+
+async function recalculateRouteAndFare() {
   if (!form.pickup || !form.destination) {
     routeEstimate.value = null;
     fareBreakdown.value = null;
     calculating.value = false;
     return;
   }
+
+  const pickup = form.pickup;
+  const destination = form.destination;
+  const seq = ++calcSeq;
   calculating.value = true;
+
   try {
-    const data = await callCenterService.estimateRoute(form.pickup, form.destination);
-    routeEstimate.value = data;
-    // Compute fare breakdown from route + categories
+    const route = await callCenterService.estimateRoute(pickup, destination);
+    if (seq !== calcSeq) return;
+    routeEstimate.value = route;
+
     const cats = fareCategories.value;
-    const cat = cats.find(c => c.category === form.category) || cats[0];
-    if (cat) {
-      const dist = Number(data.distanceKm || 0);
-      const dur = Number(data.durationMin || 0);
-      const base = Number(cat.baseFare || 0);
-      const perKm = Number(cat.perKm || 0);
-      const perMin = Number(cat.perMinute || 0);
-      const distFare = Number((dist * perKm).toFixed(2));
-      const timeFare = Number((dur * perMin).toFixed(2));
-      const subtotal = Number((base + distFare + timeFare).toFixed(2));
-      const minimumFare = Number(cat.minimumFare || 0);
-      const fareAmount = Math.max(subtotal, minimumFare);
-      const commissionPercent = Number(cat.commissionPercent || 0);
-      const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
-      const driverEarnings = Number((commissionPercent / 100 * fareAmount).toFixed(2)) || 0;
-      fareBreakdown.value = {
-        currency: cat.currency || 'ETB',
-        category: cat.category || 'ride_standard',
-        label: cat.label || 'Standard',
-        distanceKm: dist,
-        durationMin: dur,
-        baseFare: base,
-        perKm: perKm,
-        perMinute: perMin,
-        distanceFare: distFare,
-        timeFare: timeFare,
-        subtotal,
-        minimumFare,
-        fareAmount,
-        commissionPercent,
-        commissionAmount,
-        driverEarnings,
-        source: data.source || 'estimate',
-        approximate: data.approximate || false,
-      };
-    } else {
-      fareBreakdown.value = null;
-    }
+    const cat = cats.find((c) => c.category === form.category) || cats[0];
+    fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : null;
   } catch (err) {
-    // Fallback: client-side distance estimate
-    const distanceKm = Math.max(0.1, calculateDistanceKm(form.pickup, form.destination));
-    const durationMin = Math.round(distanceKm * 2);
-    const cat = fareCategories.value[0];
-    const base = Number(cat?.baseFare || 0);
-    const perKm = Number(cat?.perKm || 0);
-    const perMin = Number(cat?.perMinute || 0);
-    const distFare = Number((distanceKm * perKm).toFixed(2));
-    const timeFare = Number((durationMin * perMin).toFixed(2));
-    const subtotal = Number((base + distFare + timeFare).toFixed(2));
-    const minimumFare = Number(cat?.minimumFare || 0);
-    const fareAmount = Math.max(subtotal, minimumFare);
-    const commissionPercent = Number(cat?.commissionPercent || 0);
-    const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
-    const driverEarnings = Number((commissionPercent / 100 * fareAmount).toFixed(2)) || 0;
-    routeEstimate.value = {
-      distanceKm,
+    if (seq !== calcSeq) return;
+    const distanceKm = Math.max(0.1, calculateDistanceKm(pickup, destination));
+    const durationMin = Math.max(1, Math.round(distanceKm * 2));
+    const route = {
+      distanceKm: Number(distanceKm.toFixed(2)),
       durationMin,
       source: 'client_fallback',
       approximate: true,
       warning: 'Using straight-line road factor estimate.',
     };
-    fareBreakdown.value = {
-      currency: cat?.currency || 'ETB',
-      category: cat?.category || 'ride_standard',
-      label: cat?.label || 'Standard',
-      distanceKm: distanceKm,
-      durationMin: durationMin,
-      baseFare: base,
-      perKm: perKm,
-      perMinute: perMin,
-      distanceFare: distFare,
-      timeFare: timeFare,
-      subtotal: subtotal,
-      minimumFare: minimumFare,
-      fareAmount: fareAmount,
-      commissionPercent: commissionPercent,
-      commissionAmount: commissionAmount,
-      driverEarnings: driverEarnings,
-      source: 'client_fallback',
-      approximate: true,
+    routeEstimate.value = route;
+    const cat = fareCategories.value.find((c) => c.category === form.category) || fareCategories.value[0];
+    fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : {
+      currency: 'ETB',
+      category: form.category || 'ride_standard',
+      label: 'Standard',
+      distanceKm: route.distanceKm,
+      durationMin,
+      baseFare: 0, perKm: 0, perMinute: 0, distanceFare: 0, timeFare: 0,
+      subtotal: 0, minimumFare: 0, fareAmount: 0, commissionPercent: 0, commissionAmount: 0, driverEarnings: 0,
+      source: 'client_fallback', approximate: true,
     };
   } finally {
-    calculating.value = false;
+    if (seq === calcSeq) calculating.value = false;
   }
+}
+
+watch([() => form.pickup, () => form.destination, () => form.category, () => fareCategories.value.length], () => {
+  recalculateRouteAndFare();
 });
 
 const mapDrivers = computed(() =>
@@ -478,8 +468,8 @@ onMounted(async () => {
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       loadDrivers();
-      }
-  }, 20000);
+    }
+  }, 5000);
 });
 
 onBeforeUnmount(() => {
@@ -661,12 +651,10 @@ onBeforeUnmount(() => {
               label="Pick-up"
               badge="P"
               tone="emerald"
-              placeholder="Search pickup or click Map"
+              placeholder="Search pickup place"
               :error="formErrors.pickup"
               @update:model-value="formErrors.pickup = ''"
             />
-
-            
 
             <LocationAutocomplete
               id="cc-dropoff"
@@ -674,7 +662,7 @@ onBeforeUnmount(() => {
               label="Drop-off"
               badge="D"
               tone="red"
-              placeholder="Search drop-off or click Map"
+              placeholder="Search drop-off place"
               :near="form.pickup"
               :error="formErrors.destination"
               @update:model-value="formErrors.destination = ''"

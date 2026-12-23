@@ -135,8 +135,13 @@ async function initMap() {
     }
 
     map = L.map(mapContainer.value, {
-      zoomControl: true,
-      scrollWheelZoom: true,
+      zoomControl: false,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      touchZoom: false,
+      boxZoom: false,
+      keyboard: false,
+      dragging: true,
     }).setView(props.center, props.zoom);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {

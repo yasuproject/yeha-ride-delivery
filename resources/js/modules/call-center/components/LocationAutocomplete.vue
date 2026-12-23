@@ -1,21 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Loader2, MapPin, X } from 'lucide-vue-next';
+import { Loader2, X } from 'lucide-vue-next';
 import { callCenterService } from '@/modules/call-center/services/callCenterService';
 
 const props = defineProps({
   id: { type: String, required: true },
   label: { type: String, required: true },
-  placeholder: { type: String, default: 'Search Mekelle place or pick on map' },
+  placeholder: { type: String, default: 'Search Mekelle place' },
   modelValue: { type: Object, default: null }, // { name, nameTig?, lat, lng, placeId? }
   badge: { type: String, default: 'P' }, // 'P' | 'D'
   tone: { type: String, default: 'emerald' }, // 'emerald' | 'red'
-  pickingOnMap: { type: Boolean, default: false },
   near: { type: Object, default: null }, // { lat, lng }
   error: { type: String, default: '' },
 });
 
-const emit = defineEmits(['update:modelValue', 'pick-map', 'clear']);
+const emit = defineEmits(['update:modelValue', 'clear']);
 
 const query = ref(props.modelValue?.name || '');
 const open = ref(false);
@@ -33,14 +32,7 @@ const badgeClass = computed(() =>
     : 'bg-emerald-600 text-white'
 );
 
-const pickBtnClass = computed(() => {
-  if (props.pickingOnMap) {
-    return props.tone === 'red'
-      ? 'bg-red-600 text-white border-red-600'
-      : 'bg-emerald-600 text-white border-emerald-600';
-  }
-  return 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700';
-});
+
 
 const listboxId = computed(() => `${props.id}-listbox`);
 
@@ -181,58 +173,38 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
-    <div class="flex items-stretch gap-1.5">
-      <div class="relative flex-1">
-        <input
-          :id="id"
-          type="text"
-          :value="query"
-          :placeholder="placeholder"
-          role="combobox"
-          aria-autocomplete="list"
-          :aria-expanded="open"
-          :aria-controls="listboxId"
-          autocomplete="off"
-          class="w-full rounded-lg border bg-white py-2.5 pl-3 pr-9 text-sm font-medium text-neutral-950 transition-colors focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white"
-          :class="[
-            error
-              ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
-              : pickingOnMap
-                ? tone === 'red'
-                  ? 'border-red-500 ring-2 ring-red-500/20'
-                  : 'border-emerald-500 ring-2 ring-emerald-500/20'
-                : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700',
-          ]"
-          @input="handleInput"
-          @focus="handleFocus"
-          @keydown="onKeydown"
-        />
+    <div class="relative">
+      <input
+        :id="id"
+        type="text"
+        :value="query"
+        :placeholder="placeholder"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="open"
+        :aria-controls="listboxId"
+        autocomplete="off"
+        class="w-full rounded-lg border bg-white py-2.5 pl-3 pr-9 text-sm font-medium text-neutral-950 transition-colors focus:outline-none focus:ring-2 dark:bg-neutral-950 dark:text-white"
+        :class="error
+          ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+          : 'border-neutral-300 focus:border-amber-500 focus:ring-amber-500/20 dark:border-neutral-700'"
+        @input="handleInput"
+        @focus="handleFocus"
+        @keydown="onKeydown"
+      />
 
-        <div class="absolute inset-y-0 right-2 flex items-center">
-          <Loader2 v-if="loading" class="h-4 w-4 animate-spin text-neutral-500" />
-          <button
-            v-else-if="query"
-            type="button"
-            class="rounded p-0.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
-            :aria-label="`Clear ${label}`"
-            @click="clearSelection"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        </div>
+      <div class="absolute inset-y-0 right-2 flex items-center">
+        <Loader2 v-if="loading" class="h-4 w-4 animate-spin text-neutral-500" />
+        <button
+          v-else-if="query"
+          type="button"
+          class="rounded p-0.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
+          :aria-label="`Clear ${label}`"
+          @click="clearSelection"
+        >
+          <X class="h-4 w-4" />
+        </button>
       </div>
-
-      <button
-        type="button"
-        class="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-        :class="pickBtnClass"
-        :title="pickingOnMap ? 'Click on map now (or click to cancel)' : `Pick ${label} on map`"
-        :aria-pressed="pickingOnMap"
-        @click="emit('pick-map')"
-      >
-        <MapPin class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">{{ pickingOnMap ? 'Picking' : 'Map' }}</span>
-      </button>
     </div>
 
     <p v-if="error" class="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{{ error }}</p>
@@ -276,7 +248,7 @@ onBeforeUnmount(() => {
         v-if="!loading && results.length === 0"
         class="px-3 py-2.5 text-xs text-neutral-500 dark:text-neutral-400"
       >
-        No saved place found. Click <strong>Map</strong> to drop a pin anywhere in Mekelle.
+        No saved place found. Try a different search.
       </li>
     </ul>
   </div>
