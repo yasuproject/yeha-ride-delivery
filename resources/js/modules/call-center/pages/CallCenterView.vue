@@ -289,13 +289,14 @@ async function pollDispatchStatus() {
       dispatchRide.value = { ...dispatchRide.value, ...ride };
       dispatchStatusValue.value = ride.status || dispatchStatusValue.value;
       if (ride.status === 'accepted' || ride.status === 'driver_assigned') {
+        const known = dispatchDrivers.value.find((d) => String(d.id) === String(ride.driverId || ride.driver?.id || ''));
         dispatchAccepted.value = {
-          name: ride.driverName || ride.driver?.name || 'Driver',
-          phone: ride.driverPhone || ride.driver?.phone || '',
-          plateNumber: ride.driverPlate || ride.driver?.plateNumber || '',
-          vehicle: ride.driver?.vehicleModel || ride.driver?.vehicleType || '',
-          photo: ride.driver?.avatarUrl || null,
-          etaMin: null,
+          name: ride.driverName || ride.driver?.name || known?.name || 'Driver',
+          phone: ride.driverPhone || ride.driver?.phone || known?.phone || '',
+          plateNumber: ride.driverPlate || ride.driver?.plateNumber || known?.plateNumber || '',
+          vehicle: ride.driver?.vehicleModel || ride.driver?.vehicleType || known?.vehicleModel || known?.vehicleType || '',
+          photo: ride.driver?.avatarUrl || known?.avatarUrl || known?.photo || null,
+          etaMin: known?.etaMin ?? null,
         };
         stopDispatchPolling();
       } else if (ride.status === 'cancelled' || ride.status === 'completed') {
@@ -637,6 +638,10 @@ onMounted(async () => {
 
   unsubDispatch = realtimeService.on('dispatch:update', () => {
     loadDrivers();
+    if (dispatchDialogOpen.value && dispatchRide.value?.id) {
+      pollDispatchStatus();
+      loadNearbyDrivers();
+    }
   });
 
   pollTimer = setInterval(() => {
@@ -1067,10 +1072,12 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div v-if="dispatchAccepted" class="mt-4 overflow-hidden rounded-2xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-              <div class="bg-emerald-600 px-4 py-5 text-center text-white">
-                <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white/20">
-                  <CheckCircle2 class="h-8 w-8" />
+            <div v-if="dispatchAccepted" class="mt-4 overflow-hidden rounded-2xl border border-emerald-300 bg-emerald-50 shadow-lg dark:border-emerald-500/30 dark:bg-emerald-500/10 animate-[fadeIn_.35s_ease-out]">
+              <div class="relative overflow-hidden bg-gradient-to-br from-emerald-600 to-emerald-500 px-4 py-6 text-center text-white">
+                <div class="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/10"></div>
+                <div class="absolute -left-4 bottom-0 h-16 w-16 rounded-full bg-white/10"></div>
+                <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white/20 ring-4 ring-white/20 animate-[popIn_.45s_ease-out]">
+                  <CheckCircle2 class="h-9 w-9" />
                 </div>
                 <h3 class="mt-3 text-lg font-bold">Driver Accepted Your Request</h3>
                 <p class="mt-1 text-xs text-emerald-100">Other pending requests were cancelled automatically.</p>
@@ -1080,6 +1087,7 @@ onBeforeUnmount(() => {
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Phone</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.phone || '—' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Vehicle</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.vehicle || '—' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Plate</span><span class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.plateNumber || '—' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">ETA</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.etaMin ? dispatchAccepted.etaMin + ' min' : 'Updating...' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Status</span><span class="font-semibold text-emerald-700 dark:text-emerald-300">Accepted</span></div>
               </div>
             </div>
@@ -1093,3 +1101,15 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes popIn {
+  0% { transform: scale(.6); opacity: 0; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+</style>

@@ -30,8 +30,9 @@ class DispatchController extends Controller
         $drivers = $this->onlineAvailableDriversQuery($this->tenantId($request))
             ->get()
             ->map(function (Driver $driver) use ($pickupLat, $pickupLng) {
-                $lat = (float) ($driver->lat ?? $driver->location['lat'] ?? 0);
-                $lng = (float) ($driver->lng ?? $driver->location['lng'] ?? 0);
+                $lat = (float) ($driver->lat ?? ($driver->location['lat'] ?? 0));
+                $lng = (float) ($driver->lng ?? ($driver->location['lng'] ?? 0));
+                if ($lat == 0.0 && $lng == 0.0) return null;
                 $distanceKm = $this->haversineKm($pickupLat, $pickupLng, $lat, $lng);
                 $etaMin = max(1, (int) ceil(($distanceKm / 22) * 60)); // simple city ETA estimate
                 return [
@@ -56,6 +57,7 @@ class DispatchController extends Controller
                 ];
             })
             ->filter(function ($d) use ($radius) {
+                if (!$d) return false;
                 if (!isset($d['location']['lat'], $d['location']['lng'])) return false;
                 if ($radius === null) return true;
                 return $d['distanceKm'] <= $radius;
@@ -102,8 +104,9 @@ class DispatchController extends Controller
 
         $driversQuery = $this->onlineAvailableDriversQuery($ride->company_id);
         $drivers = $driversQuery->get()->filter(function (Driver $driver) use ($pickupLat, $pickupLng, $radius) {
-            $lat = (float) ($driver->lat ?? $driver->location['lat'] ?? 0);
-            $lng = (float) ($driver->lng ?? $driver->location['lng'] ?? 0);
+            $lat = (float) ($driver->lat ?? ($driver->location['lat'] ?? 0));
+            $lng = (float) ($driver->lng ?? ($driver->location['lng'] ?? 0));
+            if ($lat == 0.0 && $lng == 0.0) return false;
             $distanceKm = $this->haversineKm($pickupLat, $pickupLng, $lat, $lng);
             $driver->setAttribute('_distance_km', $distanceKm);
             if ($radius === null) return true;
