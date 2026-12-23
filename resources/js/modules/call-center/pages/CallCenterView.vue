@@ -70,6 +70,7 @@ const passengerMatches = ref([]);
 const passengerDropdownOpen = ref(false);
 const passengerSearching = ref(false);
 const matchedPassenger = ref(null);
+const nameLocked = ref(false);
 let passengerTimer = null;
 let passengerSeq = 0;
 
@@ -85,13 +86,9 @@ const mapSelectionMode = ref(null); // 'pickup' | 'dropoff' | null
 
 // Fleet & Recent bookings state
 const drivers = ref([]);
-const recentRides = ref([]);
 const loadingFleet = ref(false);
 const loadingRides = ref(false);
 const lastSyncedAt = ref(null);
-const rightTab = ref('drivers'); // 'drivers' | 'bookings'
-const bookingsFilter = ref('call_center'); // 'call_center' | 'all'
-const cancellingRideId = ref(null);
 
 let pollTimer = null;
 let unsubPresence = null;
@@ -102,7 +99,11 @@ function newRequestId() {
 }
 
 // Computed helpers
-const normalizedPhone = computed(() => normalizeEthiopianPhone(form.phone));
+const normalizedPhone = computed(() => {
+  const digits = String(form.phoneLocal || '').replace(/\D+/g, '');
+  if (!/^[79]\d{8}$/.test(digits)) return null;
+  return `+251${digits}`;
+});
 
 const onlineDriversCount = computed(() =>
   drivers.value.filter(
@@ -142,17 +143,7 @@ const mapDrivers = computed(() =>
     .filter(Boolean)
 );
 
-const onlineAssignableDrivers = computed(() =>
-  drivers.value.filter(
-    (d) =>
-      !(d.onTrip || d.availability === 'on_trip' || d.status === 'on_trip') &&
-      (d.isOnline || d.availability === 'online' || d.status === 'online')
-  )
-);
 
-const selectedDriver = computed(() =>
-  drivers.value.find((d) => String(d.id) === String(form.driverId)) || null
-);
 
 const activeCurrency = computed(
   () => fareBreakdown.value?.currency || tenantStore.fareConfig?.currency || 'ETB'
@@ -169,393 +160,13 @@ const canBook = computed(() => {
   );
 });
 
-const displayedRides = computed(() => {
-  if (bookingsFilter.value === 'call_center') {
-    return recentRides.value.filter((r) => r.source === 'call_center');
-  }
-  return recentRides.value;
-});
-
-const realtimeConnected = computed(() => realtimeService.getConnectionInfo().connected);
-
-const paymentOptions = [
-  { key: 'cash', label: 'Cash', icon: Banknote },
-  { key: 'wallet', label: 'Wallet', icon: Wallet },
-  { key: 'card', label: 'Card', icon: CreditCard },
-];
-
-// --- Passenger phone lookup ---
-function handlePhoneInput() {
-  formErrors.phone = '';
-  const digits = form.phone.replace(/\D+/g, '');
-
-  // If operator changes phone away from matched passenger, unlink it
-  if (matchedPassenger.value && normalizeEthiopianPhone(form.phone) !== matchedPassenger.value.phone) {
-    matchedPassenger.value = null;
-  }
-
-  clearTimeout(passengerTimer);
-  if (digits.length < 3) {
-    passengerMatches.value = [];
-    passengerDropdownOpen.value = false;
-    return;
-  }
-
-  passengerTimer = setTimeout(async () => {
-    const seq = ++passengerSeq;
-    passengerSearching.value = true;
-    try {
-      const list = await callCenterService.lookupPassengers(form.phone.trim());
-      if (seq !== passengerSeq) return;
-      passengerMatches.value = list;
-      passengerDropdownOpen.value = list.length > 0;
-
-      // Exact normalized phone match -> auto-fill first & last name immediately
-      const norm = normalizeEthiopianPhone(form.phone);
-      if (norm) {
-        const exact = list.find((p) => normalizeEthiopianPhone(p.phone) === norm);
-        if (exact) {
-          applyPassenger(exact, true);
-        }
-      }
-    } catch {
-      if (seq === passengerSeq) passengerMatches.value = [];
-    } finally {
-      if (seq === passengerSeq) passengerSearching.value = false;
-    }
-  }, 240);
-}
-
-function applyPassenger(passenger, keepDropdownClosed = true) {
-  matchedPassenger.value = passenger;
-  form.phone = passenger.phone || form.phone;
-  const { firstName, lastName } = splitFullName(passenger.name);
-  form.firstName = firstName;
-  form.lastName = lastName;
-  formErrors.phone = '';
-  formErrors.firstName = '';
-  if (keepDropdownClosed) {
-    passengerDropdownOpen.value = false;
-  }
-}
-
-function onDocumentMouseDown(event) {
-  if (phoneBoxRef.value && !phoneBoxRef.value.contains(event.target)) {
-    passengerDropdownOpen.value = false;
-  }
-}
-
-// --- Route & Fare Calculation ---
-async function recalculateFare() {
-  if (!form.pickup || !form.destination) {
-    routeEstimate.value = null;
-    fareBreakdown.value = null;
-    return;
-  }
-
-  const seq = ++calcSeq;
-  calculating.value = true;
-  try {
-    const route = await callCenterService.estimateRoute(form.pickup, form.destination);
-    if (seq !== calcSeq) return;
-    routeEstimate.value = route;
-
-    const categoryObj = fareCategories.value.find((c) => c.category === form.category) || tenantStore.fareConfig;
-    const fare = await callCenterService.estimateFare(
-      route.distanceKm,
-      route.durationMin,
-      form.category || undefined,
-      categoryObj
-    );
-    if (seq !== calcSeq) return;
-    fareBreakdown.value = fare;
-  } catch (err) {
-    if (seq !== calcSeq) return;
-    toastStore.push({
-      title: 'Calculation failed',
-      description: err?.message || 'Could not calculate distance and fare.',
-      variant: 'error',
-    });
-  } finally {
-    if (seq === calcSeq) calculating.value = false;
-  }
-}
-
-function swapLocations() {
-  const prevPickup = form.pickup;
-  form.pickup = form.destination;
-  form.destination = prevPickup;
-}
-
-// --- Map picking & dragging ---
-function togglePickMode(mode) {
-  mapSelectionMode.value = mapSelectionMode.value === mode ? null : mode;
-}
-
-async function setPointFromCoords(target, lat, lng) {
-  const fallbackName = `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-  const point = {
-    name: fallbackName,
-    address: fallbackName,
-    lat,
-    lng,
-    placeId: null,
-  };
-
-  if (target === 'pickup') {
-    form.pickup = point;
-    formErrors.pickup = '';
-  } else {
-    form.destination = point;
-    formErrors.destination = '';
-  }
-
-  // Enrich with free OpenStreetMap Nominatim label asynchronously
-  const label = await callCenterService.reverseGeocodeFree(lat, lng);
-  if (label) {
-    const current = target === 'pickup' ? form.pickup : form.destination;
-    if (current && current.lat === lat && current.lng === lng) {
-      current.name = label;
-      current.address = label;
-    }
-  }
-}
-
-async function handleMapClick({ lat, lng }) {
-  if (mapSelectionMode.value) {
-    const mode = mapSelectionMode.value;
-    mapSelectionMode.value = null;
-    await setPointFromCoords(mode, lat, lng);
-    return;
-  }
-  // Smart convenience: if pickup isn't set yet, click sets pickup; else if drop-off isn't set, click sets drop-off
-  if (!form.pickup) {
-    await setPointFromCoords('pickup', lat, lng);
-  } else if (!form.destination) {
-    await setPointFromCoords('dropoff', lat, lng);
-  }
-}
-
-async function handleMovePickup({ lat, lng }) {
-  await setPointFromCoords('pickup', lat, lng);
-}
-
-async function handleMoveDestination({ lat, lng }) {
-  await setPointFromCoords('dropoff', lat, lng);
-}
-
-function assignDriver(driver) {
-  if (String(form.driverId) === String(driver.id)) {
-    form.driverId = '';
-    return;
-  }
-  form.driverId = driver.id;
-  toastStore.push({
-    title: 'Driver selected',
-    description: `${driver.name}${driver.plateNumber ? ` (${driver.plateNumber})` : ''} will be assigned on booking.`,
-    variant: 'info',
-  });
-}
-
-function handleMapDriverClick(driver) {
-  if (driver.onTrip) {
-    toastStore.push({
-      title: `${driver.name} is on a trip`,
-      description: 'Choose an online (green) driver to assign to a new booking.',
-      variant: 'warning',
-    });
-    return;
-  }
-  assignDriver(driver);
-}
-
-function focusDriverOnMap(driver) {
-  const lat = Number(driver.location?.lat ?? driver.lat);
-  const lng = Number(driver.location?.lng ?? driver.lng);
-  if (Number.isFinite(lat) && Number.isFinite(lng)) {
-    mapRef.value?.focusPoint(lat, lng, 15);
-  }
-}
-
-// --- Booking Submission ---
-function validateForm() {
-  formErrors.phone = '';
-  formErrors.firstName = '';
-  formErrors.pickup = '';
-  formErrors.destination = '';
-
-  let valid = true;
-  if (!normalizedPhone.value) {
-    formErrors.phone = 'Enter a valid Ethiopian mobile number (09..., 07... or +251...).';
-    valid = false;
-  }
-  if (!form.firstName.trim() && !form.lastName.trim()) {
-    formErrors.firstName = 'Enter the passenger first name.';
-    valid = false;
-  }
-  if (!form.pickup) {
-    formErrors.pickup = 'Choose a pickup location.';
-    valid = false;
-  }
-  if (!form.destination) {
-    formErrors.destination = 'Choose a drop-off location.';
-    valid = false;
-  }
-  return valid;
-}
-
-async function handleBookNow() {
-  if (!validateForm()) return;
-
-  submitting.value = true;
-  try {
-    const res = await callCenterService.createBooking({
-      clientRequestId: clientRequestId.value,
-      phone: normalizedPhone.value,
-      firstName: form.firstName.trim(),
-      lastName: form.lastName.trim(),
-      pickup: form.pickup,
-      destination: form.destination,
-      distanceKm: routeEstimate.value?.distanceKm,
-      durationMin: routeEstimate.value?.durationMin,
-      category: form.category || undefined,
-      driverId: form.driverId || undefined,
-      paymentMethod: form.paymentMethod,
-      notes: form.notes.trim() || undefined,
-    });
-
-    const ride = res.data;
-    lastBooking.value = ride;
-    recentRides.value = [ride, ...recentRides.value.filter((r) => r.id !== ride.id)];
-    rightTab.value = 'bookings';
-
-    toastStore.push({
-      title: `Booking created: ${ride.reference}`,
-      description: ride.driverName
-        ? `Assigned to ${ride.driverName} · ${formatCurrency(ride.fareAmount, ride.currency)}`
-        : `Pending driver assignment · ${formatCurrency(ride.fareAmount, ride.currency)}`,
-      variant: 'success',
-    });
-
-    resetForm(false);
-    await loadDrivers();
-  } catch (err) {
-    toastStore.push({
-      title: 'Booking failed',
-      description: err?.message || 'Could not create the booking. Please check inputs and try again.',
-      variant: 'error',
-    });
-  } finally {
-    submitting.value = false;
-  }
-}
-
-function resetForm(clearReceipt = true) {
-  form.phone = '';
-  form.firstName = '';
-  form.lastName = '';
-  form.pickup = null;
-  form.destination = null;
-  form.driverId = '';
-  form.notes = '';
-  form.paymentMethod = 'cash';
-  formErrors.phone = '';
-  formErrors.firstName = '';
-  formErrors.pickup = '';
-  formErrors.destination = '';
-  matchedPassenger.value = null;
-  passengerMatches.value = [];
-  passengerDropdownOpen.value = false;
-  routeEstimate.value = null;
-  fareBreakdown.value = null;
-  mapSelectionMode.value = null;
-  clientRequestId.value = newRequestId();
-  if (clearReceipt) lastBooking.value = null;
-  phoneInputRef.value?.focus();
-}
-
-async function cancelRide(ride) {
-  if (cancellingRideId.value) return;
-  cancellingRideId.value = ride.id;
-  try {
-    const updated = await callCenterService.updateRideStatus(ride.id, 'cancelled', 'Cancelled by call center');
-    const idx = recentRides.value.findIndex((r) => r.id === updated.id);
-    if (idx !== -1) recentRides.value[idx] = updated;
-    toastStore.push({
-      title: `${updated.reference} cancelled`,
-      description: 'Ride status updated.',
-      variant: 'warning',
-    });
-  } catch (err) {
-    toastStore.push({
-      title: 'Cancel failed',
-      description: err?.message || 'Could not cancel ride.',
-      variant: 'error',
-    });
-  } finally {
-    cancellingRideId.value = null;
-  }
-}
-
-// --- Data loading & Live Sync ---
-async function loadFareCategories() {
-  try {
-    const list = await callCenterService.getFareCategories();
-    fareCategories.value = list;
-    if (!form.category && list.length > 0) {
-      const standard = list.find((c) => c.category === 'ride_standard') || list[0];
-      form.category = standard.category;
-    }
-  } catch {
-    // Falls back to tenantStore.fareConfig gracefully
-  }
-}
-
-async function loadDrivers() {
-  loadingFleet.value = true;
-  try {
-    drivers.value = await callCenterService.listDrivers();
-    lastSyncedAt.value = new Date().toISOString();
-  } catch {
-    // Keep last known snapshot
-  } finally {
-    loadingFleet.value = false;
-  }
-}
-
-async function loadRecentRides() {
-  loadingRides.value = true;
-  try {
-    recentRides.value = await callCenterService.listRecentRides(30);
-  } catch {
-    // Keep last known snapshot
-  } finally {
-    loadingRides.value = false;
-  }
-}
-
-async function refreshAll() {
-  await Promise.all([loadDrivers(), loadRecentRides()]);
-}
-
-function handleVisibilityChange() {
-  if (document.visibilityState === 'visible') {
-    refreshAll();
-  }
-}
-
-watch(
-  () => [form.pickup, form.destination, form.category],
-  () => recalculateFare(),
-  { deep: true }
-);
 
 onMounted(async () => {
   phoneInputRef.value?.focus();
   document.addEventListener('mousedown', onDocumentMouseDown);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
-  await Promise.all([loadFareCategories(), loadDrivers(), loadRecentRides()]);
+  await Promise.all([loadFareCategories(), loadDrivers()]);
 
   unsubPresence = realtimeService.on('driver:presence', (payload) => {
     const id = payload?.driverId || payload?.id;
@@ -578,15 +189,13 @@ onMounted(async () => {
   });
 
   unsubDispatch = realtimeService.on('dispatch:update', () => {
-    loadRecentRides();
     loadDrivers();
   });
 
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       loadDrivers();
-      loadRecentRides();
-    }
+      }
   }, 20000);
 });
 

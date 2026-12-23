@@ -66,21 +66,31 @@ export const callCenterService = {
   },
 
   async estimateRoute(pickup, destination) {
+    const round = (n) => Math.round(Number(n) * 10000) / 10000;
+    const key = [round(pickup?.lat), round(pickup?.lng), round(destination?.lat), round(destination?.lng)].join('|');
+    this._routeCache = this._routeCache || new Map();
+    const cached = this._routeCache.get(key);
+    if (cached && (Date.now() - cached.ts) < 10 * 60 * 1000) {
+      return { ...cached.value, source: `${cached.value?.source || 'cache'}_cached` };
+    }
     try {
       const { data } = await httpClient.post('/public/routes/estimate', {
         pickup: { lat: Number(pickup.lat), lng: Number(pickup.lng) },
         destination: { lat: Number(destination.lat), lng: Number(destination.lng) },
       });
+      this._routeCache.set(key, { ts: Date.now(), value: data.data });
       return data.data;
     } catch {
       const distanceKm = Math.max(0.1, calculateDistanceKm(pickup, destination));
-      return {
+      const value = {
         distanceKm,
         durationMin: estimateDurationMin(distanceKm),
         source: 'client_fallback',
         approximate: true,
         warning: 'Using straight-line road factor estimate.',
       };
+      this._routeCache.set(key, { ts: Date.now(), value });
+      return value;
     }
   },
 
