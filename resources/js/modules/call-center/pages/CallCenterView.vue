@@ -79,9 +79,6 @@ const fareBreakdown = ref(null);
 const calculating = ref(false);
 let calcSeq = 0;
 
-// Map interaction state
-const mapSelectionMode = ref(null); // 'pickup' | 'dropoff' | null
-
 // Fleet & Recent bookings state
 const drivers = ref([]);
 const loadingFleet = ref(false);
@@ -93,6 +90,17 @@ let unsubDispatch = null;
 
 function newRequestId() {
   return `cc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// Load drivers from API
+async function loadDrivers() {
+  try {
+    const { data } = await callCenterService.listDrivers();
+    drivers.value = data.drivers || data.data || [];
+  } catch (err) {
+    console.error('Failed to load drivers:', err);
+    drivers.value = [];
+  }
 }
 
 // Computed helpers
@@ -117,6 +125,105 @@ const onTripDriversCount = computed(() =>
 const offlineDriversCount = computed(() =>
   Math.max(0, drivers.value.length - onlineDriversCount.value - onTripDriversCount.value)
 );
+
+watch([form.pickup, form.destination], async () => {
+  if (!form.pickup || !form.destination) {
+    routeEstimate.value = null;
+    fareBreakdown.value = null;
+    calculating.value = false;
+    return;
+  }
+  calculating.value = true;
+  try {
+    const data = await callCenterService.estimateRoute(form.pickup, form.destination);
+    routeEstimate.value = data;
+    // Compute fare breakdown from route + categories
+    const cats = fareCategories.value;
+    const cat = cats.find(c => c.category === form.category) || cats[0];
+    if (cat) {
+      const dist = Number(data.distanceKm || 0);
+      const dur = Number(data.durationMin || 0);
+      const base = Number(cat.baseFare || 0);
+      const perKm = Number(cat.perKm || 0);
+      const perMin = Number(cat.perMinute || 0);
+      const distFare = Number((dist * perKm).toFixed(2));
+      const timeFare = Number((dur * perMin).toFixed(2));
+      const subtotal = Number((base + distFare + timeFare).toFixed(2));
+      const minimumFare = Number(cat.minimumFare || 0);
+      const fareAmount = Math.max(subtotal, minimumFare);
+      const commissionPercent = Number(cat.commissionPercent || 0);
+      const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
+      const driverEarnings = Number((commissionPercent / 100 * fareAmount).toFixed(2)) || 0;
+      fareBreakdown.value = {
+        currency: cat.currency || 'ETB',
+        category: cat.category || 'ride_standard',
+        label: cat.label || 'Standard',
+        distanceKm: dist,
+        durationMin: dur,
+        baseFare: base,
+        perKm: perKm,
+        perMinute: perMin,
+        distanceFare: distFare,
+        timeFare: timeFare,
+        subtotal,
+        minimumFare,
+        fareAmount,
+        commissionPercent,
+        commissionAmount,
+        driverEarnings,
+        source: data.source || 'estimate',
+        approximate: data.approximate || false,
+      };
+    } else {
+      fareBreakdown.value = null;
+    }
+  } catch (err) {
+    // Fallback: client-side distance estimate
+    const distanceKm = Math.max(0.1, calculateDistanceKm(form.pickup, form.destination));
+    const durationMin = Math.round(distanceKm * 2);
+    const cat = fareCategories.value[0];
+    const base = Number(cat?.baseFare || 0);
+    const perKm = Number(cat?.perKm || 0);
+    const perMin = Number(cat?.perMinute || 0);
+    const distFare = Number((distanceKm * perKm).toFixed(2));
+    const timeFare = Number((durationMin * perMin).toFixed(2));
+    const subtotal = Number((base + distFare + timeFare).toFixed(2));
+    const minimumFare = Number(cat?.minimumFare || 0);
+    const fareAmount = Math.max(subtotal, minimumFare);
+    const commissionPercent = Number(cat?.commissionPercent || 0);
+    const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
+    const driverEarnings = Number((commissionPercent / 100 * fareAmount).toFixed(2)) || 0;
+    routeEstimate.value = {
+      distanceKm,
+      durationMin,
+      source: 'client_fallback',
+      approximate: true,
+      warning: 'Using straight-line road factor estimate.',
+    };
+    fareBreakdown.value = {
+      currency: cat?.currency || 'ETB',
+      category: cat?.category || 'ride_standard',
+      label: cat?.label || 'Standard',
+      distanceKm: distanceKm,
+      durationMin: durationMin,
+      baseFare: base,
+      perKm: perKm,
+      perMinute: perMin,
+      distanceFare: distFare,
+      timeFare: timeFare,
+      subtotal: subtotal,
+      minimumFare: minimumFare,
+      fareAmount: fareAmount,
+      commissionPercent: commissionPercent,
+      commissionAmount: commissionAmount,
+      driverEarnings: driverEarnings,
+      source: 'client_fallback',
+      approximate: true,
+    };
+  } finally {
+    calculating.value = false;
+  }
+});
 
 const mapDrivers = computed(() =>
   drivers.value
@@ -375,23 +482,11 @@ onBeforeUnmount(() => {
               badge="P"
               tone="emerald"
               placeholder="Search pickup or click Map"
-              :picking-on-map="mapSelectionMode === 'pickup'"
               :error="formErrors.pickup"
               @update:model-value="formErrors.pickup = ''"
-              @pick-map="togglePickMode('pickup')"
             />
 
-            <div class="flex items-center justify-end">
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                :disabled="!form.pickup && !form.destination"
-                @click="swapLocations"
-              >
-                <ArrowUpDown class="h-3 w-3" />
-                Swap
-              </button>
-            </div>
+            
 
             <LocationAutocomplete
               id="cc-dropoff"
@@ -400,11 +495,9 @@ onBeforeUnmount(() => {
               badge="D"
               tone="red"
               placeholder="Search drop-off or click Map"
-              :picking-on-map="mapSelectionMode === 'dropoff'"
               :near="form.pickup"
               :error="formErrors.destination"
               @update:model-value="formErrors.destination = ''"
-              @pick-map="togglePickMode('dropoff')"
             />
           </div>
 
@@ -471,32 +564,12 @@ onBeforeUnmount(() => {
             :pickup="form.pickup"
             :destination="form.destination"
             :drivers="mapDrivers"
-            :selection-mode="mapSelectionMode"
             :draggable-pins="true"
             @select-location="handleMapClick"
             @move-pickup="handleMovePickup"
             @move-destination="handleMoveDestination"
           >
             <template #overlay>
-              <!-- Picking mode helper banner -->
-              <div
-                v-if="mapSelectionMode"
-                class="absolute left-1/2 top-3 z-[999] flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-md"
-                :class="mapSelectionMode === 'dropoff'
-                  ? 'border-red-500 bg-red-600 text-white'
-                  : 'border-emerald-500 bg-emerald-600 text-white'"
-              >
-                <span>Click map to set {{ mapSelectionMode === 'dropoff' ? 'Drop-off (D)' : 'Pick-up (P)' }}</span>
-                <button
-                  type="button"
-                  class="rounded-full bg-white/20 p-0.5 hover:bg-white/30"
-                  aria-label="Cancel map selection"
-                  @click.stop="mapSelectionMode = null"
-                >
-                  <X class="h-3 w-3" />
-                </button>
-              </div>
-
               <!-- Floating map controls -->
               <div class="absolute right-3 top-3 z-[999] flex flex-col gap-1.5">
                 <button
