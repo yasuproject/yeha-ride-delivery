@@ -19,14 +19,25 @@ return new class extends Migration
             DB::table('roles')->whereIn('key', ['dispatcher', 'call_center'])->delete();
 
             // Strip removed modules from remaining role permissions.
-            $roles = DB::table('roles')->get(['id', 'key', 'permissions']);
+            $roleKeyColumn = Schema::hasColumn('roles', 'key') ? 'key' : (Schema::hasColumn('roles', 'id') ? 'id' : null);
+            $roles = DB::table('roles')->get();
             foreach ($roles as $role) {
                 $permissions = json_decode((string) ($role->permissions ?? '{}'), true);
                 if (!is_array($permissions)) {
                     continue;
                 }
                 unset($permissions['dispatch'], $permissions['call_center']);
-                DB::table('roles')->where('id', $role->id)->update([
+
+                $query = DB::table('roles');
+                if (isset($role->key)) {
+                    $query->where('key', $role->key);
+                } elseif (isset($role->id)) {
+                    $query->where('id', $role->id);
+                } else {
+                    continue;
+                }
+
+                $query->update([
                     'permissions' => json_encode($permissions),
                     'updated_at' => now(),
                 ]);
