@@ -122,18 +122,24 @@ class DriverAvailabilityController extends Controller
                         'message' => 'You have an active trip. Complete or cancel the trip before going offline.',
                     ], 409), 'driver' => $driver];
                 }
+                // On-trip drivers stay on_trip in MySQL. Keep their online intent so
+                // they can be restored after trip completion/reconnect if needed.
+                $driver->online_intent = true;
                 $driver->availability = 'busy';
                 $driver->connection_status = 'connected';
                 $driver->active_trip_id = $activeTrip->id;
                 $driver->offline_reason = null;
             } else {
                 if ($requested === 'offline') {
+                    // Only explicit driver action marks the driver offline.
+                    $driver->online_intent = false;
                     $driver->availability = 'offline';
                     $driver->connection_status = 'disconnected';
                     $driver->active_trip_id = null;
                     $driver->offline_reason = 'manual';
                 } else {
                     // online/busy requested while no active trip => online (available)
+                    $driver->online_intent = true;
                     $driver->availability = 'online';
                     $driver->connection_status = 'connected';
                     $driver->active_trip_id = null;
@@ -188,9 +194,8 @@ class DriverAvailabilityController extends Controller
             $activeTrip = $this->activeTrip($driver->id);
             $driver = $this->freshenLocked($driver, $activeTrip);
 
-            $wasOffline = ($driver->availability === 'offline');
-            $wasTimedOut = $wasOffline && $driver->offline_reason === 'heartbeat_timeout';
             $previousAvailability = $driver->availability;
+            $previousConnection = $driver->connection_status;
 
             // Never store/publish live GPS to the general availability/driver-list
             // channel during an active trip. Active trip tracking uses the trip
@@ -202,17 +207,23 @@ class DriverAvailabilityController extends Controller
             $driver->last_seen_at = now();
 
             if ($activeTrip) {
-                // On-trip is authoritative: connection loss never ends the trip.
+                // On-trip is authoritative: connection/app loss never ends the trip.
+                $driver->online_intent = true;
                 $driver->availability = 'busy';
                 $driver->connection_status = 'connected';
                 $driver->active_trip_id = $activeTrip->id;
                 $driver->offline_reason = null;
-            } elseif ($wasOffline && ! $wasTimedOut) {
+            } elseif (! $driver->online_intent || $driver->offline_reason === 'manual' || $driver->availability === 'offline') {
                 // Explicit manual offline is sticky: only the driver can undo it.
+                $driver->online_intent = false;
+                $driver->availability = 'offline';
                 $driver->connection_status = 'disconnected';
                 $driver->active_trip_id = null;
+                $driver->offline_reason = $driver->offline_reason ?: 'manual';
             } else {
-                // Online, or auto-offline from a heartbeat timeout: reconnect restores online.
+                // Online intent persists across app kills/network loss. A heartbeat
+                // proves the app is reachable again, so restore connected state.
+                $driver->online_intent = true;
                 $driver->availability = 'online';
                 $driver->connection_status = 'connected';
                 $driver->active_trip_id = null;
@@ -220,10 +231,11 @@ class DriverAvailabilityController extends Controller
             }
 
             $driver->save();
+            $fresh = $driver->fresh();
             return [
-                'payload' => $this->payload($driver->fresh(), $ably),
-                'recovered' => $wasTimedOut && $driver->availability !== 'offline',
-                'changed' => $previousAvailability !== $driver->availability,
+                'payload' => $this->payload($fresh, $ably),
+                'recovered' => $previousConnection !== 'connected' && $fresh->connection_status === 'connected',
+                'changed' => $previousAvailability !== $fresh->availability || $previousConnection !== $fresh->connection_status,
             ];
         });
 
@@ -283,6 +295,11 @@ class DriverAvailabilityController extends Controller
         return max(60, (int) config('services.ably.stale_timeout_seconds', 180));
     }
 
+    private function locationStaleAfterSeconds(): int
+    {
+        return max(30, (int) config('services.dispatch.location_stale_after_seconds', 120));
+    }
+
     private function freshen(string $driverId, AblyService $ably): Driver
     {
         return DB::transaction(function () use ($driverId) {
@@ -299,8 +316,14 @@ class DriverAvailabilityController extends Controller
         $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
         $staleAfter = $this->staleAfterSeconds();
         $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
+        $locationStaleAfter = $this->locationStaleAfterSeconds();
+        $lastLocationAt = $driver->last_location_at;
+        $locationIsStale = $lastLocationAt instanceof Carbon
+            ? $lastLocationAt->lt(now()->subSeconds($locationStaleAfter))
+            : true;
 
         if ($activeTrip) {
+            $driver->online_intent = true;
             $driver->availability = 'busy';
             $driver->active_trip_id = $activeTrip->id;
             // Critical: active trip never becomes offline because of connectivity.
@@ -311,18 +334,30 @@ class DriverAvailabilityController extends Controller
 
         // No active trip.
         $driver->active_trip_id = null;
-        if ($driver->availability === 'online' || $driver->availability === 'busy') {
-            if ($isStale) {
-                $driver->availability = 'offline';
-                $driver->connection_status = 'disconnected';
-                $driver->offline_reason = $driver->offline_reason ?: 'heartbeat_timeout';
-            } else {
-                $driver->availability = 'online';
-                $driver->connection_status = 'connected';
-            }
-        } else {
+        $legacyOnline = (! $driver->online_intent && $driver->availability === 'online' && $driver->offline_reason !== 'manual');
+        if ($legacyOnline) {
+            $driver->online_intent = true;
+        }
+        $manualOffline = (! $driver->online_intent && ! $legacyOnline)
+            || $driver->offline_reason === 'manual'
+            || ($driver->availability === 'offline' && $driver->offline_reason === 'manual');
+        if ($manualOffline) {
+            $driver->online_intent = false;
             $driver->availability = 'offline';
             $driver->connection_status = 'disconnected';
+            $driver->offline_reason = $driver->offline_reason ?: 'manual';
+            return $driver;
+        }
+
+        // Online intent persists in MySQL. App kill/network loss makes the driver
+        // disconnected/unreachable, but NOT manually offline.
+        $driver->online_intent = true;
+        $driver->availability = 'online';
+        $driver->connection_status = $isStale ? 'disconnected' : 'connected';
+        $driver->offline_reason = $isStale ? 'connection_lost' : null;
+        // Location freshness is tracked separately (see payload/dispatch eligibility).
+        if ($locationIsStale) {
+            // No state change here; dispatch/read models use location freshness.
         }
 
         return $driver;
@@ -364,31 +399,38 @@ class DriverAvailabilityController extends Controller
         $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
         $staleAfter = $this->staleAfterSeconds();
         $isStale = $lastSeen instanceof Carbon ? $lastSeen->lt(now()->subSeconds($staleAfter)) : true;
+        $lastLocationAt = $driver->last_location_at;
+        $locationStale = $lastLocationAt instanceof Carbon
+            ? $lastLocationAt->lt(now()->subSeconds($this->locationStaleAfterSeconds()))
+            : true;
         $onTrip = $activeTrip !== null || ($driver->availability === 'busy' && !empty($driver->active_trip_id));
-        $isOnlineAvailable = (!$onTrip && $driver->availability === 'online' && ! $isStale);
+        $onlineIntent = (bool) ($driver->online_intent ?? ($driver->availability === 'online'));
+        $isOnlineAvailable = (!$onTrip && $onlineIntent && ! $isStale && ! $locationStale);
 
-        $availability = $onTrip ? 'on_trip' : ($isOnlineAvailable ? 'online' : 'offline');
+        $availability = $onTrip ? 'on_trip' : (($onlineIntent && $driver->availability !== 'offline') ? 'online' : 'offline');
         $connectionStatus = $onTrip
             ? ($isStale ? 'disconnected' : 'connected')
-            : ($availability === 'online' ? 'connected' : 'disconnected');
+            : (($onlineIntent && ! $isStale) ? 'connected' : 'disconnected');
 
         $location = $onTrip ? null : $driver->location;
-        $lastLocationAt = $onTrip ? null : optional($driver->last_location_at)->toISOString();
+        $lastLocationAtIso = $onTrip ? null : optional($driver->last_location_at)->toISOString();
 
         return [
             'driverId' => $driver->id,
             'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
             'phone' => $driver->phone,
             'availability' => $availability,
+            'onlineIntent' => $onlineIntent,
             'connectionStatus' => $connectionStatus,
             'isOnline' => $isOnlineAvailable,
             'onTrip' => (bool) $onTrip,
             'activeTripId' => $activeTrip?->id ?? ($onTrip ? $driver->active_trip_id : null),
             'activeTripStatus' => $activeTrip?->status,
             'isStale' => $isStale,
+            'locationStale' => $locationStale,
             'lastHeartbeatAt' => optional($driver->last_heartbeat_at)->toISOString(),
             'lastSeenAt' => $lastSeen?->toISOString(),
-            'lastLocationAt' => $lastLocationAt,
+            'lastLocationAt' => $lastLocationAtIso,
             'location' => $location,
             'vehicleType' => $driver->vehicle_type,
             'serviceTypes' => $driver->service_types ?? [],

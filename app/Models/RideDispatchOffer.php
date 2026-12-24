@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 namespace App\Models;
 
@@ -18,6 +18,7 @@ class RideDispatchOffer extends Model
         'driver_id',
         'company_id',
         'status',
+        'accepted_lock',
         'sent_at',
         'responded_at',
         'expires_at',

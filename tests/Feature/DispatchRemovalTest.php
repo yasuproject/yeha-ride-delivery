@@ -18,7 +18,8 @@ class DispatchRemovalTest extends TestCase
 
     public function test_dispatch_center_routes_and_table_exist(): void
     {
-        $this->assertTrue(Schema::hasTable('dispatch_offers'));
+        $this->assertFalse(Schema::hasTable('dispatch_offers'));
+        $this->assertTrue(Schema::hasTable('ride_dispatch_offers'));
 
         $this->postJson('/api/v1/dispatch/bookings')->assertStatus(405);
         $this->getJson('/api/v1/dispatch/passengers/lookup')->assertNotFound();

@@ -60,6 +60,14 @@ return new class extends Migration
             $drop = array_values(array_filter($cols, fn ($c) => Schema::hasColumn('rides', $c)));
             if ($drop !== []) {
                 Schema::table('rides', function ($table) use ($drop) {
+                    // SQLite cannot drop an indexed column until its indexes are removed.
+                    if (DB::getDriverName() === 'sqlite') {
+                        foreach (['rides_dispatch_stage_index', 'rides_dispatch_stage_expires_at_index'] as $index) {
+                            if (Schema::hasIndex('rides', $index)) {
+                                $table->dropIndex($index);
+                            }
+                        }
+                    }
                     $table->dropColumn($drop);
                 });
             }

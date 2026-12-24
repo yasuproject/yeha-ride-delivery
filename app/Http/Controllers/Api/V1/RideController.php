@@ -237,7 +237,61 @@ class RideController extends Controller
         ];
 
         try {
-            $ride = DB::transaction(fn () => Ride::create($payload));
+            $created = DB::transaction(function () use ($payload, $phone, $driver) {
+                // A passenger cannot have two active rides at once. Locking the
+                // matching rows (and the index gap) serializes concurrent bookings
+                // for the same phone number.
+                $active = Ride::where('passenger_phone', $phone)
+                    ->whereIn('status', [
+                        'pending', 'searching', 'driver_assigned', 'accepted',
+                        'driver_arriving', 'arrived', 'waiting_for_passenger', 'in_progress',
+                    ])
+                    ->lockForUpdate()
+                    ->first();
+                if ($active) {
+                    return ['conflict' => $active];
+                }
+
+                $lockedDriver = $driver
+                    ? Driver::where('id', $driver->id)->lockForUpdate()->first()
+                    : null;
+                if ($lockedDriver) {
+                    $eligibility = DispatchController::driverEligibilityError($lockedDriver);
+                    if ($eligibility !== null) {
+                        return ['driver_error' => $eligibility];
+                    }
+                }
+
+                $newRide = Ride::create($payload);
+                if ($lockedDriver) {
+                    $lockedDriver->availability = 'busy';
+                    $lockedDriver->connection_status = 'connected';
+                    $lockedDriver->active_trip_id = $newRide->id;
+                    $lockedDriver->last_heartbeat_at = now();
+                    $lockedDriver->last_seen_at = now();
+                    $lockedDriver->save();
+                }
+
+                return ['ride' => $newRide];
+            });
+            if (isset($created['conflict'])) {
+                $existing = $created['conflict'];
+                return response()->json([
+                    'ok' => false,
+                    'code' => 'ACTIVE_RIDE_EXISTS',
+                    'message' => 'This passenger already has an active ride.',
+                    'ride' => $existing->toApiArray(),
+                ], 409);
+            }
+            if (isset($created['driver_error'])) {
+                $error = $created['driver_error'];
+                return response()->json(array_merge([
+                    'ok' => false,
+                    'code' => $error['code'],
+                    'message' => $error['message'],
+                ], $error['extra'] ?? []), $error['httpStatus']);
+            }
+            $ride = $created['ride'];
         } catch (Throwable $e) {
             if ($clientRequestId !== null) {
                 $existing = Ride::where('client_request_id', $clientRequestId)->first();

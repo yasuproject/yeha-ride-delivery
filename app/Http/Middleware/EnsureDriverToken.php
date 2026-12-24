@@ -33,6 +33,14 @@ class EnsureDriverToken
             ], 401);
         }
 
+        if (in_array(strtolower((string) $driver->verification_status), ['suspended', 'rejected', 'banned', 'deactivated'], true)) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'DRIVER_SUSPENDED',
+                'message' => 'Your driver account is suspended. Please contact support.',
+            ], 403);
+        }
+
         $request->attributes->set('driver', $driver);
 
         return $next($request);

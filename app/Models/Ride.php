@@ -39,11 +39,6 @@ class Ride extends Model
         'payment_method',
         'payment_status',
         'status',
-        'dispatch_stage',
-        'dispatch_radius_km',
-        'dispatch_stage_expires_at',
-        'dispatch_search_started_at',
-        'dispatch_last_notified_at',
         'source',
         'drive_type',
         'scheduled_for',
@@ -74,10 +69,6 @@ class Ride extends Model
         'started_at' => 'datetime',
         'completed_at' => 'datetime',
         'synced_offline_at' => 'datetime',
-        'dispatch_radius_km' => 'float',
-        'dispatch_stage_expires_at' => 'datetime',
-        'dispatch_search_started_at' => 'datetime',
-        'dispatch_last_notified_at' => 'datetime',
     ];
 
     public function company(): BelongsTo

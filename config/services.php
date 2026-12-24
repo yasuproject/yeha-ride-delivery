@@ -53,9 +53,12 @@ return [
     ],
 
     'dispatch' => [
-        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 90),
+        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 20),
+        'default_max_drivers' => (int) env('DISPATCH_DEFAULT_MAX_DRIVERS', 3),
+        'max_drivers' => (int) env('DISPATCH_MAX_DRIVERS', 10),
         'max_radius_km' => (float) env('DISPATCH_MAX_RADIUS_KM', 15.0),
         'max_attempts' => (int) env('DISPATCH_MAX_ATTEMPTS', 5),
+        'location_stale_after_seconds' => (int) env('DISPATCH_LOCATION_STALE_AFTER_SECONDS', 120),
     ],
 
     'slack' => [
