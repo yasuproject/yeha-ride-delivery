@@ -219,7 +219,7 @@ class DispatchController extends Controller
                 foreach ($created as $entry) {
                     $payload = $this->rideOfferPayload($freshRide, $entry['driver'], $entry['offer'], $expirySeconds);
                     $this->publishToDriver($ably, $entry['offer']->driver_id, 'trip.requested', $payload);
-                    $this->sendTripRequestPush($entry['driver'], $freshRide, $entry['offer']);
+                    $this->sendTripRequestPush($entry['driver'], $freshRide, $entry['offer'], $expirySeconds);
                 }
                 foreach (array_unique($expiredDriverIds) as $driverId) {
                     $this->notifyUnavailable($ably, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
@@ -778,7 +778,7 @@ class DispatchController extends Controller
         ];
     }
 
-    private function sendTripRequestPush(?Driver $driver, Ride $ride, RideDispatchOffer $offer): void
+    private function sendTripRequestPush(?Driver $driver, Ride $ride, RideDispatchOffer $offer, ?int $timeoutSeconds = null): void
     {
         if (!$driver) return;
         try {
@@ -815,6 +815,7 @@ class DispatchController extends Controller
                 'currency' => $currency,
                 'paymentMethod' => (string) ($ride->payment_method ?: 'cash'),
                 'expiresAt' => (string) optional($offer->expires_at)->toISOString(),
+                'timeoutSeconds' => (string) ($timeoutSeconds ?? 40),
                 'status' => (string) $ride->status,
             ];
 
@@ -861,7 +862,7 @@ class DispatchController extends Controller
 
     private function offerExpirySeconds(Request $request): int
     {
-        $configured = (int) config('services.dispatch.offer_expiry_seconds', 20);
+        $configured = (int) config('services.dispatch.offer_expiry_seconds', 40);
         $requested = $request->input('timeout_seconds');
         if ($requested !== null) {
             return max(5, min(300, (int) $requested));

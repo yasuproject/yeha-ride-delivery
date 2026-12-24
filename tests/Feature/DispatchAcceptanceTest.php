@@ -41,7 +41,7 @@ class DispatchAcceptanceTest extends TestCase
         $this->ably = new RecordingAblyService();
         $this->app->instance(AblyService::class, $this->ably);
         config([
-            'services.dispatch.offer_expiry_seconds' => 20,
+            'services.dispatch.offer_expiry_seconds' => 40,
             'services.dispatch.default_max_drivers' => 3,
             'services.ably.key' => '',
         ]);
@@ -287,7 +287,7 @@ class DispatchAcceptanceTest extends TestCase
         $this->assertSame('accepted', $ride->fresh()->status);
     }
 
-    public function test_dispatch_defaults_to_three_nearest_eligible_drivers_and_twenty_second_timeout(): void
+    public function test_dispatch_defaults_to_three_nearest_eligible_drivers_and_forty_second_timeout(): void
     {
         $this->seedCompany();
         $ride = $this->book();
@@ -314,8 +314,8 @@ class DispatchAcceptanceTest extends TestCase
         $this->assertSame(3, RideDispatchOffer::where('ride_id', $ride->id)->where('status', 'pending')->count());
         $offer = RideDispatchOffer::where('ride_id', $ride->id)->firstOrFail();
         $remaining = $offer->expires_at->getTimestamp() - now()->getTimestamp();
-        $this->assertLessThanOrEqual(25, $remaining);
-        $this->assertGreaterThanOrEqual(15, $remaining);
+        $this->assertLessThanOrEqual(45, $remaining);
+        $this->assertGreaterThanOrEqual(35, $remaining);
     }
 
     public function test_driver_offers_hide_offers_closed_by_another_driver_on_reconnect(): void

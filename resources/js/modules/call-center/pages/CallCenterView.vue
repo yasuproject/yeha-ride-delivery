@@ -360,6 +360,7 @@ async function sendRequestToDriver(driver) {
       driver_ids: [driver.id],
       radius_km: radiusKmValue(),
       all_eligible: false,
+      timeout_seconds: 40,
     });
     dispatchStatusValue.value = 'searching';
     toastStore?.success?.(`Request sent to ${driver.name || 'driver'}.`);
@@ -380,6 +381,7 @@ async function sendRequestToAll() {
       driver_ids: [],
       radius_km: radiusKmValue(),
       all_eligible: true,
+      timeout_seconds: 40,
     });
     dispatchStatusValue.value = 'searching';
     toastStore?.success?.('Request sent to all eligible nearby drivers.');

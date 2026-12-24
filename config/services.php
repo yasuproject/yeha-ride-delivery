@@ -53,7 +53,7 @@ return [
     ],
 
     'dispatch' => [
-        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 20),
+        'offer_expiry_seconds' => (int) env('DISPATCH_OFFER_EXPIRY_SECONDS', 40),
         'default_max_drivers' => (int) env('DISPATCH_DEFAULT_MAX_DRIVERS', 3),
         'max_drivers' => (int) env('DISPATCH_MAX_DRIVERS', 10),
         'max_radius_km' => (float) env('DISPATCH_MAX_RADIUS_KM', 15.0),
