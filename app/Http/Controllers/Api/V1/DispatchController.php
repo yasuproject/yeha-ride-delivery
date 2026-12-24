@@ -874,11 +874,27 @@ class DispatchController extends Controller
         $locationCutoff = now()->subSeconds(max(30, (int) config('services.dispatch.location_stale_after_seconds', 120)));
 
         return Driver::query()
-            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->when($companyId, function ($q) use ($companyId) {
+                $q->where(function ($inner) use ($companyId) {
+                    $inner->where('company_id', $companyId)->orWhereNull('company_id');
+                });
+            })
             ->where('availability', 'online')
-            ->where('verification_status', 'approved')
-            ->where('last_heartbeat_at', '>=', $heartbeatCutoff)
-            ->where('last_location_at', '>=', $locationCutoff)
+            ->where(function ($q) {
+                $q->where('verification_status', 'approved')
+                    ->orWhereNull('verification_status')
+                    ->orWhere('verification_status', '');
+            })
+            ->where(function ($q) use ($heartbeatCutoff) {
+                // Enforce freshness when heartbeat exists; allow legacy null heartbeat
+                // so existing online drivers still appear until the app reports heartbeats.
+                $q->whereNull('last_heartbeat_at')
+                    ->orWhere('last_heartbeat_at', '>=', $heartbeatCutoff);
+            })
+            ->where(function ($q) use ($locationCutoff) {
+                $q->whereNull('last_location_at')
+                    ->orWhere('last_location_at', '>=', $locationCutoff);
+            })
             ->whereNull('active_trip_id')
             ->whereDoesntHave('rides', function ($q) {
                 $q->whereIn('status', self::ACTIVE_RIDE_STATUSES);
