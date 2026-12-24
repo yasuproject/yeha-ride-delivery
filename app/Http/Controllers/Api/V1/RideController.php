@@ -73,6 +73,8 @@ class RideController extends Controller
             'distanceKm' => ['nullable', 'numeric', 'min:0.1', 'max:1000'],
             'durationMin' => ['nullable', 'integer', 'min:1', 'max:1440'],
             'category' => ['nullable', 'string', 'max:80'],
+            'serviceType' => ['nullable', 'in:ride,delivery,carwash'],
+            'driveType' => ['nullable', 'in:ride,delivery,carwash'],
             'driverId' => ['nullable', 'string', 'max:80'],
             'paymentMethod' => ['nullable', 'in:cash,wallet,card'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -229,6 +231,7 @@ class RideController extends Controller
             'payment_status' => 'pending',
             'status' => $status,
             'source' => 'call_center',
+            'drive_type' => $data['driveType'] ?? $data['serviceType'] ?? 'ride',
             'notes' => $noteText,
             'timeline' => [$timelineEvent],
         ];

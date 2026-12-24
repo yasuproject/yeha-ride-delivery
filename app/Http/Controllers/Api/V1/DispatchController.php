@@ -7,6 +7,7 @@ use App\Models\Driver;
 use App\Models\Ride;
 use App\Models\RideDispatchOffer;
 use App\Services\AblyService;
+use App\Services\FcmService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -157,16 +158,24 @@ class DispatchController extends Controller
             }
         });
 
+        $freshRide = $ride->fresh();
         foreach ($created as $offer) {
             $driver = $drivers->firstWhere('id', $offer->driver_id);
-            $payload = $this->rideOfferPayload($ride->fresh(), $driver, $offer);
+            $payload = $this->rideOfferPayload($freshRide, $driver, $offer);
             $this->publishToDriver($ably, $offer->driver_id, 'trip.requested', $payload);
+            $this->sendTripRequestPush($driver, $freshRide, $offer);
         }
 
         $this->publishDrivers($ably, 'dispatch.update', [
             'rideId' => $ride->id,
-            'status' => $ride->fresh()->status,
+            'status' => $freshRide->status,
             'sentCount' => count($created),
+            'timestamp' => $now->toISOString(),
+        ]);
+        $this->publishDrivers($ably, 'ride.status', [
+            'rideId' => $ride->id,
+            'reference' => $freshRide->reference,
+            'status' => $freshRide->status,
             'timestamp' => $now->toISOString(),
         ]);
 
@@ -225,8 +234,15 @@ class DispatchController extends Controller
         $payload = ['rideId' => $ride->id, 'status' => 'cancelled', 'timestamp' => now()->toISOString()];
         foreach (array_unique($driverIds) as $driverId) {
             $this->publishToDriver($ably, $driverId, 'trip.cancelled', $payload);
+            $this->sendTripCancelledPush((string) $driverId, $ride->id);
         }
         $this->publishDrivers($ably, 'dispatch.update', $payload);
+        $this->publishDrivers($ably, 'ride.status', [
+            'rideId' => $ride->id,
+            'reference' => $ride->reference,
+            'status' => 'cancelled',
+            'timestamp' => $payload['timestamp'],
+        ]);
 
         return response()->json([
             'ok' => true,
@@ -243,17 +259,26 @@ class DispatchController extends Controller
             ->orderByDesc('sent_at')
             ->get();
 
-        $result = $offers->map(function (RideDispatchOffer $offer) {
+        $now = now();
+        $result = $offers->map(function (RideDispatchOffer $offer) use ($now) {
             $ride = $offer->ride;
             if (!$ride) return null;
             if (in_array($ride->status, ['cancelled', 'completed'], true)) return null;
             if ($ride->driver_id && $ride->driver_id !== $offer->driver_id) return null;
+            if ($offer->expires_at && $offer->expires_at->lte($now)) {
+                $offer->status = 'expired';
+                $offer->responded_at = $now;
+                $offer->save();
+                return null;
+            }
+            $meta = is_array($offer->meta) ? $offer->meta : [];
             return [
                 'id' => $offer->id,
                 'rideId' => $ride->id,
                 'status' => $offer->status,
                 'sentAt' => optional($offer->sent_at)->toISOString(),
                 'expiresAt' => optional($offer->expires_at)->toISOString(),
+                'distanceToPickupKm' => $meta['distance_km'] ?? null,
                 'ride' => $ride->toApiArray(),
             ];
         })->filter()->values();
@@ -293,6 +318,12 @@ class DispatchController extends Controller
             }
             if ($offer->status !== 'pending') {
                 return ['error' => 'Offer is no longer pending.', 'code' => 409];
+            }
+            if ($offer->expires_at && $offer->expires_at->lte($now)) {
+                $offer->status = 'expired';
+                $offer->responded_at = $now;
+                $offer->save();
+                return ['error' => 'Offer has expired.', 'code' => 409];
             }
 
             $offer->status = 'accepted';
@@ -360,6 +391,7 @@ class DispatchController extends Controller
                 'status' => 'assigned_to_other_driver',
                 'timestamp' => $now->toISOString(),
             ]);
+            $this->sendTripCancelledPush((string) $otherId, $ride->id);
         }
         $this->publishDrivers($ably, 'dispatch.update', $payload);
         $this->publishDrivers($ably, 'ride.status', [
@@ -421,10 +453,12 @@ class DispatchController extends Controller
     {
         $pickup = $ride->pickup ?? [];
         $dest = $ride->destination ?? [];
+        $driverDistanceKm = $driver ? round((float) $driver->getAttribute('_distance_km'), 2) : null;
         return [
             'rideId' => $ride->id,
             'reference' => $ride->reference,
             'status' => $ride->status,
+            'driveType' => $ride->drive_type ?: 'ride',
             'passengerName' => $ride->passenger_name,
             'passengerPhone' => $ride->passenger_phone,
             'pickup' => $pickup,
@@ -437,8 +471,83 @@ class DispatchController extends Controller
             'notes' => $ride->notes,
             'expiresAt' => optional($offer->expires_at)->toISOString(),
             'offerId' => $offer->id,
-            'driverDistanceKm' => $driver ? round((float) $driver->getAttribute('_distance_km'), 2) : null,
+            'driverDistanceKm' => $driverDistanceKm,
+            'distanceToPickupKm' => $driverDistanceKm,
+            'ride' => $ride->toApiArray(),
         ];
+    }
+
+    private function sendTripRequestPush(?Driver $driver, Ride $ride, RideDispatchOffer $offer): void
+    {
+        if (!$driver) return;
+        try {
+            $pickup = is_array($ride->pickup) ? $ride->pickup : [];
+            $dest = is_array($ride->destination) ? $ride->destination : [];
+            $pickupName = (string) ($pickup['name'] ?? $pickup['address'] ?? 'Pickup');
+            $destinationName = (string) ($dest['name'] ?? $dest['address'] ?? 'Drop-off');
+            $distanceKm = (float) ($ride->distance_km ?? 0);
+            $fare = (float) ($ride->fare_amount ?? 0);
+            $currency = (string) ($ride->currency ?: 'ETB');
+            $meta = is_array($offer->meta) ? $offer->meta : [];
+            $awayKm = $meta['distance_km'] ?? null;
+
+            $lines = ["Pickup: {$pickupName}", "Drop-off: {$destinationName}"];
+            if ($awayKm !== null) $lines[] = 'Away: ' . round((float) $awayKm, 2) . ' km';
+            if ($distanceKm > 0) $lines[] = 'Trip distance: ' . round($distanceKm, 2) . ' km';
+            if ($fare > 0) $lines[] = 'Estimated fare: ' . round($fare, 2) . ' ' . $currency;
+
+            $data = [
+                'type' => 'trip_requested',
+                'rideId' => (string) $ride->id,
+                'offerId' => (string) $offer->id,
+                'reference' => (string) $ride->reference,
+                'driveType' => (string) ($ride->drive_type ?: 'ride'),
+                'title' => 'New trip request',
+                'body' => implode("\n", $lines),
+                'pickupName' => $pickupName,
+                'destinationName' => $destinationName,
+                'passengerName' => (string) ($ride->passenger_name ?? 'Passenger'),
+                'passengerPhone' => (string) ($ride->passenger_phone ?? ''),
+                'distanceKm' => $distanceKm > 0 ? (string) round($distanceKm, 2) : '',
+                'distanceToPickupKm' => $awayKm !== null ? (string) round((float) $awayKm, 2) : '',
+                'fareAmount' => $fare > 0 ? (string) round($fare, 2) : '',
+                'currency' => $currency,
+                'paymentMethod' => (string) ($ride->payment_method ?: 'cash'),
+                'expiresAt' => (string) optional($offer->expires_at)->toISOString(),
+                'status' => (string) $ride->status,
+            ];
+
+            app(FcmService::class)->sendToOwner(
+                'driver',
+                (string) $driver->id,
+                'New trip request',
+                $data['body'],
+                $data
+            );
+        } catch (\Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function sendTripCancelledPush(string $driverId, string $rideId): void
+    {
+        if ($driverId === '' || $rideId === '') return;
+        try {
+            app(FcmService::class)->sendToOwner(
+                'driver',
+                $driverId,
+                'Trip request cancelled',
+                'This trip request is no longer available.',
+                [
+                    'type' => 'trip_cancelled',
+                    'rideId' => $rideId,
+                    'title' => 'Trip request cancelled',
+                    'body' => 'This trip request is no longer available.',
+                ]
+            );
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     private function onlineAvailableDriversQuery(?string $companyId)
