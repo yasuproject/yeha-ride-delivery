@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -80,6 +80,10 @@ const dispatchAccepted = ref(null);
 const dispatchStatusValue = ref('');
 let dispatchPollTimer = null;
 let dispatchDriversTimer = null;
+
+const dispatchEligibleDrivers = computed(() =>
+  dispatchDrivers.value.filter((d) => d.canReceiveDispatch !== false && d.walletEligible !== false)
+);
 
 // Passenger lookup state
 const passengerMatches = ref([]);
@@ -343,6 +347,12 @@ function closeDispatchDialog(force = false) {
 
 async function sendRequestToDriver(driver) {
   if (!dispatchRide.value?.id || !driver?.id || dispatchSending.value) return;
+  if (driver.walletEligible === false || driver.canReceiveDispatch === false) {
+    dispatchError.value = driver.eligibilityReason === 'WALLET_INACTIVE'
+      ? 'This driver wallet is inactive.'
+      : 'This driver has insufficient wallet balance to accept trips.';
+    return;
+  }
   dispatchSending.value = true;
   dispatchError.value = '';
   try {
@@ -1044,10 +1054,18 @@ onBeforeUnmount(() => {
                       <span>⭐ {{ Number(driver.rating || 0).toFixed(1) }}</span>
                       <span>📍 {{ Number(driver.distanceKm || 0).toFixed(2) }} km</span>
                       <span>⏱ ETA {{ driver.etaMin || 1 }} min</span>
+                    <div v-if="driver.walletEligible === false" class="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span class="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-500/15 dark:text-red-300">
+                        {{ driver.eligibilityReason === 'WALLET_INACTIVE' ? 'Wallet inactive' : 'Low wallet' }}
+                      </span>
+                      <span class="text-[10px] text-neutral-500 dark:text-neutral-400">
+                        Balance {{ Number(driver.walletBalance || 0).toFixed(2) }} / Min {{ Number(driver.minimumWalletBalance || 0).toFixed(2) }} ETB
+                      </span>
+                    </div>
                     </div>
                   </div>
                 </div>
-                <button type="button" class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950" :disabled="dispatchSending || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToDriver(driver)">
+                <button type="button" class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950" :disabled="dispatchSending || !!dispatchAccepted || dispatchStatusValue==='cancelled' || driver.walletEligible === false || driver.canReceiveDispatch === false" @click="sendRequestToDriver(driver)">
                   Send Request
                 </button>
               </div>
@@ -1063,9 +1081,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="mt-4 space-y-2">
-              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="dispatchSending || dispatchDrivers.length===0 || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToAll">
+              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="dispatchSending || dispatchEligibleDrivers.length===0 || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToAll">
                 <Loader2 v-if="dispatchSending" class="h-4 w-4 animate-spin" />
-                Send Request to All ({{ dispatchDrivers.length }})
+                Send Request to All ({{ dispatchEligibleDrivers.length }})
               </button>
               <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300" :disabled="dispatchStatusValue==='cancelled' || dispatchStatusValue==='completed'" @click="cancelDispatchBooking">
                 Cancel Trip

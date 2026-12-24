@@ -21,7 +21,9 @@ class DriverController extends Controller
         if ($request->query('scope') !== 'platform') {
             $tenantId = $this->tenantId($request);
             if ($tenantId) {
-                $query->where('company_id', $tenantId);
+                $query->where(function ($q) use ($tenantId) {
+                    $q->where('company_id', $tenantId)->orWhereNull('company_id');
+                });
             }
         }
 

@@ -38,16 +38,27 @@ class DispatchController extends Controller
         $pickupLng = (float) $data['pickup_lng'];
         $radius = isset($data['radius_km']) ? (float) $data['radius_km'] : null;
 
-        $drivers = $this->eligibleDriversByWallet(
-            $this->onlineAvailableDriversQuery($this->tenantId($request))->get(),
-            $this->tenantId($request)
-        )
-            ->map(function (Driver $driver) use ($pickupLat, $pickupLng) {
+        $tenantId = $this->tenantId($request);
+        $onlineDrivers = $this->onlineAvailableDriversQuery($tenantId)->get();
+        $walletSettings = app(WalletService::class)->settingsFor($tenantId);
+        $walletEnabled = (bool) ($walletSettings->wallet_enabled ?? false);
+        $minWalletBalance = (float) ($walletSettings->minimum_trip_wallet_balance ?? 0);
+        $wallets = DriverWallet::whereIn('driver_id', $onlineDrivers->pluck('id')->all())->get()->keyBy('driver_id');
+
+        $drivers = $onlineDrivers
+            ->map(function (Driver $driver) use ($pickupLat, $pickupLng, $wallets, $walletEnabled, $minWalletBalance) {
                 $lat = (float) ($driver->lat ?? ($driver->location['lat'] ?? 0));
                 $lng = (float) ($driver->lng ?? ($driver->location['lng'] ?? 0));
                 if ($lat == 0.0 && $lng == 0.0) return null;
                 $distanceKm = $this->haversineKm($pickupLat, $pickupLng, $lat, $lng);
                 $etaMin = max(1, (int) ceil(($distanceKm / 22) * 60)); // simple city ETA estimate
+
+                $wallet = $wallets->get($driver->id);
+                $walletActive = $wallet === null || (string) ($wallet->status ?? 'active') === 'active';
+                $balance = $wallet ? (float) $wallet->available_balance : (float) ($driver->wallet_balance ?? 0);
+                $walletEligible = !$walletEnabled || ($walletActive && $balance >= $minWalletBalance);
+                $eligibilityReason = $walletEligible ? null : (!$walletActive ? 'WALLET_INACTIVE' : 'INSUFFICIENT_WALLET_BALANCE');
+
                 return [
                     'id' => $driver->id,
                     'driverId' => $driver->id,
@@ -66,6 +77,14 @@ class DispatchController extends Controller
                     'status' => 'online',
                     'isOnline' => true,
                     'onTrip' => false,
+                    'verificationStatus' => $driver->verification_status,
+                    'walletBalance' => round($balance, 2),
+                    'minimumWalletBalance' => round($minWalletBalance, 2),
+                    'walletEligible' => $walletEligible,
+                    'canReceiveDispatch' => $walletEligible,
+                    'eligibilityReason' => $eligibilityReason,
+                    'lastHeartbeatAt' => optional($driver->last_heartbeat_at)->toIso8601String(),
+                    'lastLocationAt' => optional($driver->last_location_at)->toIso8601String(),
                     'location' => ['lat' => $lat, 'lng' => $lng],
                 ];
             })
@@ -610,8 +629,8 @@ class DispatchController extends Controller
      */
     public static function driverEligibilityError(Driver $driver): ?array
     {
-        if ($driver->verification_status !== 'approved') {
-            return ['code' => 'DRIVER_NOT_ELIGIBLE', 'message' => 'Your driver account is not approved to accept trips.', 'httpStatus' => 409];
+        if (in_array(strtolower((string) $driver->verification_status), ['suspended', 'rejected', 'banned', 'deactivated'], true)) {
+            return ['code' => 'DRIVER_NOT_ELIGIBLE', 'message' => 'Your driver account is suspended and cannot accept trips.', 'httpStatus' => 409];
         }
         if ($driver->active_trip_id) {
             return ['code' => 'DRIVER_ON_TRIP', 'message' => 'You already have an active trip.', 'httpStatus' => 409];
@@ -881,9 +900,10 @@ class DispatchController extends Controller
             })
             ->where('availability', 'online')
             ->where(function ($q) {
-                $q->where('verification_status', 'approved')
-                    ->orWhereNull('verification_status')
-                    ->orWhere('verification_status', '');
+                // Exclude suspended/rejected/banned drivers, but keep pending/legacy
+                // approved drivers visible so real online drivers are not hidden.
+                $q->whereNull('verification_status')
+                    ->orWhereNotIn('verification_status', ['suspended', 'rejected', 'banned', 'deactivated']);
             })
             ->where(function ($q) use ($heartbeatCutoff) {
                 // Enforce freshness when heartbeat exists; allow legacy null heartbeat

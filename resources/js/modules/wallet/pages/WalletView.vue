@@ -35,6 +35,14 @@ const rechargeCols = [
   { key:'transactionReference', label:'Reference' },
   { key:'status', label:'Status' },
   { key:'createdAt', label:'Requested' },
+  { key:'actions', label:'Actions' },
+];
+const bankCols = [
+  { key:'bankName', label:'Bank name' },
+  { key:'accountHolderName', label:'Account holder' },
+  { key:'accountNumber', label:'Account number' },
+  { key:'isActive', label:'Active' },
+  { key:'actions', label:'Actions' },
 ];
 const txCols = [
   { key:'createdAt', label:'Date' },
@@ -59,12 +67,22 @@ const filteredRecharges = computed(() => statusFilter.value ? recharges.value.fi
 async function loadAll() {
   loading.value = true;
   try {
-    const [o, r, b, s, t, d] = await Promise.all([
+    const results = await Promise.allSettled([
       walletService.overview(), walletService.recharges(), walletService.banks(), walletService.settings(), walletService.transactions(), walletService.drivers()
     ]);
-    overview.value = o || {}; recharges.value = r || []; banks.value = b || []; settings.value = s || {}; transactions.value = t || []; drivers.value = d || [];
-  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Failed to load wallet data'); }
-  finally { loading.value = false; }
+    const [o, r, b, s, t, d] = results.map((res) => res.status === 'fulfilled' ? res.value : null);
+    if (o) overview.value = o || {};
+    if (r) recharges.value = Array.isArray(r) ? r : [];
+    if (b) banks.value = Array.isArray(b) ? b : [];
+    if (s) settings.value = s || {};
+    if (t) transactions.value = Array.isArray(t) ? t : [];
+    if (d) drivers.value = Array.isArray(d) ? d : [];
+    const failed = results.find((res) => res.status === 'rejected');
+    if (failed) {
+      const reason = failed.reason;
+      toast.error(reason?.message || reason?.response?.data?.message || 'Some wallet data failed to load');
+    }
+  } finally { loading.value = false; }
 }
 
 async function approve(r) {
@@ -96,11 +114,20 @@ function openBank(bank=null) {
   bankFormOpen.value = true;
 }
 async function saveBank() {
+  const payload = {
+    bankName: String(bankForm.value.bankName || '').trim(),
+    accountHolderName: String(bankForm.value.accountHolderName || '').trim(),
+    accountNumber: String(bankForm.value.accountNumber || '').trim(),
+    isActive: !!bankForm.value.isActive,
+  };
+  if (!payload.bankName || !payload.accountHolderName || !payload.accountNumber) {
+    return toast.error('Bank name, account holder and account number are required');
+  }
   try {
-    if (editingBank.value) await walletService.updateBank(editingBank.value.id, bankForm.value);
-    else await walletService.createBank(bankForm.value);
+    if (editingBank.value) await walletService.updateBank(editingBank.value.id, payload);
+    else await walletService.createBank(payload);
     toast.success('Bank saved'); bankFormOpen.value=false; await loadAll();
-  } catch (e) { toast.error(e?.response?.data?.message || e.message || 'Save failed'); }
+  } catch (e) { toast.error(e?.message || e?.response?.data?.message || 'Save failed'); }
 }
 async function removeBank(bank) {
   if (!confirm('Delete this bank?')) return;
@@ -160,7 +187,7 @@ onMounted(loadAll);
       <DataTable :columns="rechargeCols" :rows="filteredRecharges" :loading="loading" row-key="id" @row-click="(row)=>{selectedRecharge=row; detailOpen=true;}">
         <template #cell-amount="{ row }">{{ money(row.amount) }}</template>
         <template #cell-status="{ row }"><span class="rounded-full px-2 py-1 text-xs font-bold" :class="row.status==='APPROVED'?'bg-emerald-100 text-emerald-800':row.status==='REJECTED'?'bg-red-100 text-red-800':'bg-amber-100 text-amber-800'">{{ row.status }}</span></template>
-        <template #actions="{ row }">
+        <template #cell-actions="{ row }">
           <div class="flex gap-2">
             <button class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-bold" @click.stop="selectedRecharge=row; detailOpen=true">View</button>
             <button v-if="row.status==='PENDING'" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white" @click.stop="approve(row)">Approve</button>
@@ -172,11 +199,11 @@ onMounted(loadAll);
 
     <div v-if="tab==='banks'" class="space-y-3">
       <div class="flex justify-end"><button class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-amber-300 dark:bg-amber-400 dark:text-neutral-950" @click="openBank()">Add bank</button></div>
-      <DataTable :columns="[{key:'bankName',label:'Bank name'},{key:'accountHolderName',label:'Account holder'},{key:'accountNumber',label:'Account number'},{key:'isActive',label:'Active'}]" :rows="banks" row-key="id">
+      <DataTable :columns="bankCols" :rows="banks" :loading="loading" row-key="id">
         <template #cell-isActive="{ row }">
           <button class="rounded-full px-2 py-1 text-xs font-bold" :class="row.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-neutral-200 text-neutral-700'" @click="toggleBank(row)">{{ row.isActive ? 'Active' : 'Inactive' }}</button>
         </template>
-        <template #actions="{ row }">
+        <template #cell-actions="{ row }">
           <div class="flex gap-2">
             <button class="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-bold" @click="openBank(row)">Edit</button>
             <button class="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-bold text-red-700" @click="removeBank(row)">Delete</button>
@@ -244,7 +271,9 @@ onMounted(loadAll);
 
     <SlideDrawer :open="bankFormOpen" :title="editingBank ? 'Edit bank' : 'Add bank'" @close="bankFormOpen=false">
       <div class="space-y-3">
-        <label class="block text-sm">Bank name<input v-model="bankForm.bankName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" placeholder="Enter bank name" /></label>
+        <label class="block text-sm">Bank name<input v-model="bankForm.bankName" list="ethiopia-banks" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" placeholder="Enter bank name" />
+          <datalist id="ethiopia-banks"><option v-for="b in ethiopiaBanks" :key="b" :value="b" /></datalist>
+        </label>
         <label class="block text-sm">Account holder<input v-model="bankForm.accountHolderName" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="block text-sm">Account number<input v-model="bankForm.accountNumber" class="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950" /></label>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="bankForm.isActive" /> Active</label>
