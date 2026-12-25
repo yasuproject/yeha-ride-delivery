@@ -79,6 +79,9 @@ const dispatchSending = ref(false);
 const dispatchError = ref('');
 const dispatchAccepted = ref(null);
 const dispatchStatusValue = ref('');
+const acceptedDialogCountdown = ref(10);
+const acceptedDialogKeepOpen = ref(false);
+let acceptedDialogTimer = null;
 let dispatchPollTimer = null;
 let dispatchDriversTimer = null;
 
@@ -106,6 +109,9 @@ let calcSeq = 0;
 const drivers = ref([]);
 const loadingFleet = ref(false);
 const loadingRides = ref(false);
+const recentRides = ref([]);
+const selectedRide = ref(null);
+const showAllRecentBookings = ref(false);
 
 let pollTimer = null;
 let unsubPresence = null;
@@ -164,13 +170,29 @@ async function loadDrivers() {
   }
 }
 
+async function loadRecentRides() {
+  loadingRides.value = true;
+  try {
+    const list = await callCenterService.listRecentRides(30);
+    const rows = Array.isArray(list) ? list : (list?.data || []);
+    recentRides.value = rows
+      .slice()
+      .sort((a, b) => String(b.createdAt || b.updatedAt || '').localeCompare(String(a.createdAt || a.updatedAt || '')));
+  } catch (err) {
+    console.error('Failed to load recent rides:', err);
+  } finally {
+    loadingRides.value = false;
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([loadFareCategories(), loadDrivers()]);
+  await Promise.all([loadFareCategories(), loadDrivers(), loadRecentRides()]);
 }
 
 function handleVisibilityChange() {
   if (document.visibilityState === 'visible') {
     loadDrivers();
+    loadRecentRides();
   }
 }
 
@@ -285,6 +307,27 @@ async function loadNearbyDrivers() {
   }
 }
 
+function stopAcceptedDialogTimer() {
+  if (acceptedDialogTimer) {
+    clearInterval(acceptedDialogTimer);
+    acceptedDialogTimer = null;
+  }
+}
+
+function startAcceptedDialogCountdown() {
+  stopAcceptedDialogTimer();
+  acceptedDialogKeepOpen.value = false;
+  acceptedDialogCountdown.value = 10;
+  acceptedDialogTimer = setInterval(() => {
+    if (acceptedDialogKeepOpen.value) return;
+    acceptedDialogCountdown.value -= 1;
+    if (acceptedDialogCountdown.value <= 0) {
+      stopAcceptedDialogTimer();
+      closeDispatchDialog(true);
+    }
+  }, 1000);
+}
+
 function stopDispatchPolling() {
   if (dispatchPollTimer) { clearInterval(dispatchPollTimer); dispatchPollTimer = null; }
   if (dispatchDriversTimer) { clearInterval(dispatchDriversTimer); dispatchDriversTimer = null; }
@@ -309,6 +352,7 @@ async function pollDispatchStatus() {
           etaMin: known?.etaMin ?? null,
         };
         stopDispatchPolling();
+        if (!acceptedDialogTimer) startAcceptedDialogCountdown();
       } else if (ride.status === 'cancelled' || ride.status === 'completed') {
         stopDispatchPolling();
       }
@@ -339,6 +383,9 @@ async function openDispatchDialog(ride) {
   dispatchError.value = '';
   dispatchStatusValue.value = ride?.status || 'pending';
   dispatchRadius.value = 'all';
+  acceptedDialogKeepOpen.value = false;
+  acceptedDialogCountdown.value = 10;
+  stopAcceptedDialogTimer();
   await loadNearbyDrivers();
   startDispatchPolling();
 }
@@ -349,6 +396,7 @@ function closeDispatchDialog(force = false) {
   }
   dispatchDialogOpen.value = false;
   stopDispatchPolling();
+  stopAcceptedDialogTimer();
 }
 
 async function sendRequestToDriver(driver) {
@@ -409,6 +457,7 @@ async function cancelDispatchBooking() {
     stopDispatchPolling();
     toastStore?.success?.('Trip cancelled.');
     dispatchDialogOpen.value = false;
+    await loadRecentRides();
   } catch (err) {
     dispatchError.value = apiErrorMessage(err, 'Failed to cancel trip.');
   }
@@ -457,6 +506,7 @@ async function handleBookNow() {
       driverName: ride.driverName || '',
     };
     clientRequestId.value = newRequestId();
+    await loadRecentRides();
     await openDispatchDialog(ride);
     // Keep form values for context until dialog closes; reset now for next booking.
     resetForm(false);
@@ -635,13 +685,106 @@ const canBook = computed(() => {
   );
 });
 
+const pendingRides = computed(() =>
+  recentRides.value.filter((r) => ['pending', 'searching'].includes(String(r.status || '').toLowerCase()))
+);
+
+const recentBookings = computed(() =>
+  recentRides.value.slice(0, showAllRecentBookings.value ? 20 : 5),
+);
+
+function rideStatusTone(status) {
+  const s = String(status || '').toLowerCase();
+  if (['pending', 'searching'].includes(s)) return 'warning';
+  if (['driver_assigned', 'accepted', 'driver_arriving', 'arrived', 'in_progress'].includes(s)) return 'info';
+  if (s === 'completed') return 'success';
+  if (s === 'cancelled') return 'danger';
+  return 'neutral';
+}
+
+function isPendingRide(ride) {
+  return ['pending', 'searching'].includes(String(ride?.status || '').toLowerCase());
+}
+
+function applyRideToForm(ride) {
+  if (!ride) return;
+  const fullName = String(ride.passengerName || '').trim();
+  const parts = fullName ? splitFullName(fullName) : { firstName: '', lastName: '' };
+  const phone = String(ride.passengerPhone || '').replace(/^\+251/, '').replace(/\D+/g, '').slice(0, 9);
+  form.phone = phone;
+  form.phoneLocal = phone;
+  form.firstName = parts.firstName || form.firstName;
+  form.lastName = parts.lastName || '';
+  nameLocked.value = Boolean(parts.firstName || parts.lastName);
+  if (ride.pickup && Number.isFinite(Number(ride.pickup.lat)) && Number.isFinite(Number(ride.pickup.lng))) {
+    form.pickup = {
+      name: ride.pickup.name || 'Pickup',
+      lat: Number(ride.pickup.lat),
+      lng: Number(ride.pickup.lng),
+      placeType: ride.pickup.placeType || '',
+    };
+  }
+  if (ride.destination && Number.isFinite(Number(ride.destination.lat)) && Number.isFinite(Number(ride.destination.lng))) {
+    form.destination = {
+      name: ride.destination.name || 'Drop-off',
+      lat: Number(ride.destination.lat),
+      lng: Number(ride.destination.lng),
+      placeType: ride.destination.placeType || '',
+    };
+  }
+  if (ride.category) form.category = ride.category;
+  if (ride.paymentMethod) form.paymentMethod = ride.paymentMethod;
+  formErrors.phone = '';
+  formErrors.firstName = '';
+  formErrors.pickup = '';
+  formErrors.destination = '';
+  bookingError.value = '';
+  toastStore?.success?.('Ride details loaded into the form.');
+}
+
+function openRideDetails(ride) {
+  selectedRide.value = ride ? { ...ride } : null;
+}
+
+function closeRideDetails() {
+  selectedRide.value = null;
+}
+
+async function openDispatchForSelectedRide() {
+  if (!selectedRide.value) return;
+  const ride = selectedRide.value;
+  closeRideDetails();
+  await openDispatchDialog(ride);
+}
+
+async function cancelSelectedRide() {
+  if (!selectedRide.value?.id) return;
+  const ride = selectedRide.value;
+  if (!window.confirm(`Cancel booking ${ride.reference || ride.id}?`)) return;
+  try {
+    await callCenterService.updateRideStatus(ride.id, 'cancelled', 'Cancelled from call center');
+    toastStore?.success?.('Booking cancelled.');
+    closeRideDetails();
+    await loadRecentRides();
+  } catch (err) {
+    toastStore?.error?.(apiErrorMessage(err, 'Failed to cancel booking.'));
+  }
+}
+
+function formatRideTime(value) {
+  if (!value) return '-';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleString();
+}
+
 
 onMounted(async () => {
   phoneInputRef.value?.focus();
   document.addEventListener('mousedown', onDocumentMouseDown);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
-  await Promise.all([loadFareCategories(), loadDrivers()]);
+  await Promise.all([loadFareCategories(), loadDrivers(), loadRecentRides()]);
 
   unsubPresence = realtimeService.on('driver:presence', (payload) => {
     const id = payload?.driverId || payload?.id;
@@ -664,6 +807,7 @@ onMounted(async () => {
 
   unsubDispatch = realtimeService.on('dispatch:update', () => {
     loadDrivers();
+    loadRecentRides();
     if (dispatchDialogOpen.value && dispatchRide.value?.id) {
       pollDispatchStatus();
       loadNearbyDrivers();
@@ -673,14 +817,16 @@ onMounted(async () => {
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       loadDrivers();
+      loadRecentRides();
     }
-  }, 5000);
+  }, 8000);
 });
 
 onBeforeUnmount(() => {
   clearTimeout(passengerTimer);
   clearInterval(pollTimer);
   stopDispatchPolling();
+  stopAcceptedDialogTimer();
   unsubPresence?.();
   unsubDispatch?.();
   document.removeEventListener('mousedown', onDocumentMouseDown);
@@ -1008,6 +1154,167 @@ onBeforeUnmount(() => {
           </LeafletMap>
         </section>
 
+        <!-- Pending / Recent Call Center Bookings -->
+        <section class="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div class="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+            <div>
+              <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Recent bookings</h2>
+              <p class="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Last {{ showAllRecentBookings ? 20 : 5 }} rides. Click a row to auto-fill pickup, drop-off, and phone.
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                {{ pendingRides.length }} pending
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                @click="showAllRecentBookings = !showAllRecentBookings"
+              >
+                {{ showAllRecentBookings ? 'Show 5' : 'Show more' }}
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                @click="loadRecentRides"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingRides }" />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div v-if="loadingRides && recentBookings.length === 0" class="p-6 text-center text-sm text-neutral-500 dark:text-neutral-400">
+            Loading bookings...
+          </div>
+          <div v-else-if="recentBookings.length === 0" class="p-6 text-center text-sm text-neutral-500 dark:text-neutral-400">
+            No bookings yet. New call center bookings will appear here.
+          </div>
+          <div v-else class="max-h-[320px] overflow-auto">
+            <table class="min-w-full text-left text-xs">
+              <thead class="sticky top-0 bg-neutral-50 text-[11px] uppercase tracking-wide text-neutral-500 dark:bg-neutral-950/60 dark:text-neutral-400">
+                <tr>
+                  <th class="px-4 py-2 font-semibold">Reference</th>
+                  <th class="px-4 py-2 font-semibold">Passenger</th>
+                  <th class="px-4 py-2 font-semibold">Route</th>
+                  <th class="px-4 py-2 font-semibold">Status</th>
+                  <th class="px-4 py-2 font-semibold">Fare</th>
+                  <th class="px-4 py-2 font-semibold">Time</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800">
+                <tr
+                  v-for="ride in recentBookings"
+                  :key="ride.id"
+                  class="cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
+                  title="Click to auto-fill the booking form"
+                  @click="applyRideToForm(ride)"
+                >
+                  <td class="px-4 py-2.5 font-mono font-semibold text-neutral-900 dark:text-neutral-100">
+                    {{ ride.reference || ride.id }}
+                    <span v-if="isPendingRide(ride)" class="ml-2 inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">PENDING</span>
+                  </td>
+                  <td class="px-4 py-2.5">
+                    <p class="font-medium text-neutral-900 dark:text-neutral-100">{{ ride.passengerName || '-' }}</p>
+                    <p class="text-[11px] text-neutral-500 dark:text-neutral-400">{{ ride.passengerPhone || '' }}</p>
+                  </td>
+                  <td class="px-4 py-2.5 text-neutral-700 dark:text-neutral-300">
+                    <p class="max-w-[220px] truncate">{{ ride.pickup?.name || '-' }} → {{ ride.destination?.name || '-' }}</p>
+                  </td>
+                  <td class="px-4 py-2.5">
+                    <StatusLabel :status="ride.status" :tone="rideStatusTone(ride.status)" />
+                  </td>
+                  <td class="px-4 py-2.5 font-semibold text-neutral-900 dark:text-neutral-100">
+                    {{ formatCurrency(ride.fareAmount || 0, ride.currency || activeCurrency) }}
+                  </td>
+                  <td class="px-4 py-2.5 text-neutral-500 dark:text-neutral-400">
+                    <div class="flex items-center justify-between gap-2">
+                      <span>{{ formatRideTime(ride.createdAt) }}</span>
+                      <button
+                        type="button"
+                        class="rounded-md border border-neutral-200 px-2 py-1 text-[10px] font-semibold text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                        @click.stop="openRideDetails(ride)"
+                      >
+                        Details
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Booking Details Dialog -->
+    <div v-if="selectedRide" class="fixed inset-0 z-[1190] flex items-center justify-center bg-neutral-950/50 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Booking details" @click.self="closeRideDetails">
+      <div class="w-full max-w-2xl overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+        <div class="flex items-start justify-between gap-3 border-b border-neutral-200 px-4 py-4 sm:px-6 dark:border-neutral-800">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-neutral-500 dark:text-neutral-400">Call Center Booking</p>
+            <h2 class="mt-1 font-display text-xl font-bold text-neutral-950 dark:text-white">{{ selectedRide.reference || selectedRide.id }}</h2>
+            <div class="mt-2"><StatusLabel :status="selectedRide.status" :tone="rideStatusTone(selectedRide.status)" /></div>
+          </div>
+          <button type="button" class="rounded-lg border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" @click="closeRideDetails">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="grid gap-4 p-4 sm:grid-cols-2 sm:p-6">
+          <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Passenger</p>
+            <p class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">{{ selectedRide.passengerName || '-' }}</p>
+            <p class="text-sm text-neutral-600 dark:text-neutral-300">{{ selectedRide.passengerPhone || '-' }}</p>
+          </div>
+          <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Fare / Payment</p>
+            <p class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">{{ formatCurrency(selectedRide.fareAmount || 0, selectedRide.currency || activeCurrency) }}</p>
+            <p class="text-sm text-neutral-600 dark:text-neutral-300 capitalize">{{ selectedRide.paymentMethod || 'cash' }} · {{ selectedRide.paymentStatus || 'pending' }}</p>
+          </div>
+          <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40 sm:col-span-2">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Route</p>
+            <p class="mt-1 text-sm text-neutral-900 dark:text-neutral-100"><span class="font-semibold">Pickup:</span> {{ selectedRide.pickup?.name || selectedRide.pickup?.address || '-' }}</p>
+            <p class="mt-1 text-sm text-neutral-900 dark:text-neutral-100"><span class="font-semibold">Drop-off:</span> {{ selectedRide.destination?.name || selectedRide.destination?.address || '-' }}</p>
+          </div>
+          <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Driver</p>
+            <p class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">{{ selectedRide.driverName || 'Not assigned' }}</p>
+            <p class="text-sm text-neutral-600 dark:text-neutral-300">{{ selectedRide.driverPhone || '' }}</p>
+          </div>
+          <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Created</p>
+            <p class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">{{ formatRideTime(selectedRide.createdAt) }}</p>
+            <p class="text-sm text-neutral-600 dark:text-neutral-300">Source: {{ selectedRide.source || '-' }}</p>
+          </div>
+          <div v-if="selectedRide.notes" class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/40 sm:col-span-2">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Notes</p>
+            <p class="mt-1 text-sm text-neutral-900 dark:text-neutral-100">{{ selectedRide.notes }}</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 px-4 py-4 sm:px-6 dark:border-neutral-800">
+          <button type="button" class="rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" @click="closeRideDetails">
+            Close
+          </button>
+          <button
+            v-if="!['completed','cancelled'].includes(String(selectedRide.status || '').toLowerCase())"
+            type="button"
+            class="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+            @click="cancelSelectedRide"
+          >
+            Cancel Booking
+          </button>
+          <button
+            v-if="isPendingRide(selectedRide)"
+            type="button"
+            class="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+            @click="openDispatchForSelectedRide"
+          >
+            Find / Dispatch Drivers
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1125,11 +1432,34 @@ onBeforeUnmount(() => {
               </div>
               <div class="space-y-2 p-4 text-sm">
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Driver</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.name }}</span></div>
-                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Phone</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.phone || '—' }}</span></div>
-                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Vehicle</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.vehicle || '—' }}</span></div>
-                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Plate</span><span class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.plateNumber || '—' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Phone</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.phone || '-' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Vehicle</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.vehicle || '-' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Plate</span><span class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.plateNumber || '-' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">ETA</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.etaMin ? dispatchAccepted.etaMin + ' min' : 'Updating...' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Status</span><span class="font-semibold text-emerald-700 dark:text-emerald-300">Accepted</span></div>
+              </div>
+              <div class="flex items-center justify-between gap-3 border-t border-emerald-200 px-4 py-3 dark:border-emerald-500/20">
+                <p class="text-[11px] text-neutral-600 dark:text-neutral-300">
+                  <span v-if="acceptedDialogKeepOpen">Keeping this open.</span>
+                  <span v-else>Auto-closing in {{ acceptedDialogCountdown }}s</span>
+                </p>
+                <div class="flex items-center gap-2">
+                  <button
+                    v-if="!acceptedDialogKeepOpen"
+                    type="button"
+                    class="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                    @click="acceptedDialogKeepOpen = true; stopAcceptedDialogTimer()"
+                  >
+                    Keep open
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                    @click="closeDispatchDialog(true)"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
 
