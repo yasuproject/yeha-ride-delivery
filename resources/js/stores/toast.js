@@ -16,6 +16,14 @@ export const useToastStore = defineStore('toast', () => {
     items.value = items.value.filter((t) => t.id !== id);
   }
 
-  return { items, push, remove };
+  function success(message, description = '', durationMs = 3800) {
+    return push({ title: message, description, variant: 'success' }, durationMs);
+  }
+
+  function error(message, description = '', durationMs = 4500) {
+    return push({ title: message, description, variant: 'error' }, durationMs);
+  }
+
+  return { items, push, remove, success, error };
 });
 

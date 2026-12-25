@@ -65,6 +65,7 @@ const formErrors = reactive({
 
 const clientRequestId = ref(newRequestId());
 const submitting = ref(false);
+const bookingError = ref('');
 const lastBooking = ref(null);
 
 // Smart dispatch dialog state
@@ -112,6 +113,10 @@ let unsubDispatch = null;
 
 function newRequestId() {
   return `cc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function apiErrorMessage(err, fallback) {
+  return err?.message || err?.response?.data?.message || fallback;
 }
 
 const realtimeConnected = ref(false);
@@ -249,6 +254,7 @@ function resetForm(clearReceipt = false) {
   formErrors.firstName = '';
   formErrors.pickup = '';
   formErrors.destination = '';
+  bookingError.value = '';
   routeEstimate.value = null;
   fareBreakdown.value = null;
   matchedPassenger.value = null;
@@ -273,7 +279,7 @@ async function loadNearbyDrivers() {
     dispatchCounts.value = res?.counts || dispatchCounts.value;
   } catch (err) {
     console.error('Failed to load nearby drivers:', err);
-    dispatchError.value = err?.response?.data?.message || 'Failed to load nearby drivers.';
+    dispatchError.value = apiErrorMessage(err, 'Failed to load nearby drivers.');
   } finally {
     dispatchLoading.value = false;
   }
@@ -366,7 +372,7 @@ async function sendRequestToDriver(driver) {
     toastStore?.success?.(`Request sent to ${driver.name || 'driver'}.`);
     await pollDispatchStatus();
   } catch (err) {
-    dispatchError.value = err?.response?.data?.message || 'Failed to send request.';
+    dispatchError.value = apiErrorMessage(err, 'Failed to send request.');
   } finally {
     dispatchSending.value = false;
   }
@@ -387,7 +393,7 @@ async function sendRequestToAll() {
     toastStore?.success?.('Request sent to all eligible nearby drivers.');
     await pollDispatchStatus();
   } catch (err) {
-    dispatchError.value = err?.response?.data?.message || 'Failed to send requests.';
+    dispatchError.value = apiErrorMessage(err, 'Failed to send requests.');
   } finally {
     dispatchSending.value = false;
   }
@@ -404,17 +410,23 @@ async function cancelDispatchBooking() {
     toastStore?.success?.('Trip cancelled.');
     dispatchDialogOpen.value = false;
   } catch (err) {
-    dispatchError.value = err?.response?.data?.message || 'Failed to cancel trip.';
+    dispatchError.value = apiErrorMessage(err, 'Failed to cancel trip.');
   }
 }
 
 async function handleBookNow() {
   // Basic validation; booking flow can be extended server-side.
+  bookingError.value = '';
   formErrors.phone = normalizedPhone.value ? '' : 'Enter a valid Ethiopian phone number.';
   formErrors.firstName = (form.firstName || '').trim() ? '' : 'First name is required.';
   formErrors.pickup = form.pickup ? '' : 'Pickup is required.';
   formErrors.destination = form.destination ? '' : 'Drop-off is required.';
-  if (formErrors.phone || formErrors.firstName || formErrors.pickup || formErrors.destination) return;
+  const firstError = formErrors.phone || formErrors.firstName || formErrors.pickup || formErrors.destination;
+  if (firstError) {
+    bookingError.value = firstError;
+    toastStore?.error?.(firstError);
+    return;
+  }
 
   submitting.value = true;
   try {
@@ -451,7 +463,9 @@ async function handleBookNow() {
     toastStore?.success?.('Booking created. Select drivers to send request.');
   } catch (err) {
     console.error('Booking failed:', err);
-    toastStore?.error?.(err?.response?.data?.message || 'Failed to create booking.');
+    const message = apiErrorMessage(err, 'Failed to create booking.');
+    bookingError.value = message;
+    toastStore?.error?.(message);
   } finally {
     submitting.value = false;
   }
@@ -896,6 +910,13 @@ onBeforeUnmount(() => {
           />
 
           <!-- 7. BOOK NOW & RESET ACTIONS -->
+          <div
+            v-if="bookingError"
+            class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+            role="alert"
+          >
+            {{ bookingError }}
+          </div>
           <div class="flex items-center gap-2 pt-1">
             <button
               type="submit"
