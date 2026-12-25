@@ -347,6 +347,37 @@ class DispatchAcceptanceTest extends TestCase
         $this->assertSame(1, Ride::where('passenger_phone', '+251912345678')->count());
     }
 
+    public function test_unanswered_ride_with_expired_offers_does_not_block_new_booking(): void
+    {
+        $this->seedCompany();
+        $ride = $this->book(['clientRequestId' => 'cr-expired-first', 'phone' => '0912345678']);
+        $d = $this->driver('no-answer');
+        $this->offer($ride, $d, now()->subSecond());
+
+        $this->staff();
+        $second = $this->postJson('/api/v1/rides', $this->bookingPayload([
+            'clientRequestId' => 'cr-expired-second',
+            'phone' => '0912345678',
+        ]));
+        $second->assertStatus(201, $second->getContent());
+        $this->assertSame('cancelled', $ride->fresh()->status);
+        $this->assertSame('expired', RideDispatchOffer::where('ride_id', $ride->id)->value('status'));
+    }
+
+    public function test_dispatch_status_cancels_ride_after_all_offers_expire(): void
+    {
+        $this->seedCompany();
+        $ride = $this->book();
+        $d = $this->driver('stale-status');
+        $this->offer($ride, $d, now()->subSecond());
+
+        $this->staff();
+        $this->getJson("/api/v1/rides/{$ride->id}/dispatch-status")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'cancelled');
+        $this->assertNull($ride->fresh()->driver_id);
+    }
+
     public function test_ineligible_driver_cannot_accept_even_with_a_pending_offer(): void
     {
         $this->seedCompany();

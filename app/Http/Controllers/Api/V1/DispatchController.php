@@ -256,12 +256,106 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function dispatchStatus(string $rideId): JsonResponse
+    public function dispatchStatus(string $rideId, AblyService $ably): JsonResponse
     {
+        $now = now();
+        $cancelled = false;
+        DB::transaction(function () use ($rideId, $now, &$cancelled) {
+            $cancelled = self::cancelUnansweredRides(Ride::where('id', $rideId), $now) !== [];
+        });
+        if ($cancelled) {
+            $this->publishCancelledStatus($ably, $rideId, $now);
+        }
+
         $ride = Ride::findOrFail($rideId);
         return response()->json([
             'data' => $ride->toApiArray(),
             'offers' => $this->offersForRide($rideId),
+        ]);
+    }
+
+    /**
+     * Expires stale offers and cancels unaccepted pending/searching rides that
+     * no longer have any live offer. Must run inside a DB transaction with row
+     * locks held by the caller.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Ride>  $query
+     * @return array<int,string> Cancelled ride IDs
+     */
+    public static function cancelUnansweredRides($query, Carbon $now): array
+    {
+        $expirySeconds = max(5, (int) config('services.dispatch.offer_expiry_seconds', 40));
+        $cutoff = $now->copy()->subSeconds($expirySeconds);
+        $cancelled = [];
+
+        $rides = $query->whereIn('status', ['pending', 'searching'])
+            ->whereNull('driver_id')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($rides as $ride) {
+            $staleOffers = RideDispatchOffer::where('ride_id', $ride->id)
+                ->where('status', 'pending')
+                ->where(function ($q) use ($now) {
+                    $q->where('expires_at', '<=', $now)->orWhereNull('expires_at');
+                })
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($staleOffers as $offer) {
+                $offer->status = 'expired';
+                $offer->responded_at = $now;
+                $offer->save();
+            }
+
+            $hasLiveOffer = RideDispatchOffer::where('ride_id', $ride->id)
+                ->whereIn('status', ['pending', 'accepted'])
+                ->exists();
+            $hasRejectedOffer = RideDispatchOffer::where('ride_id', $ride->id)
+                ->where('status', 'rejected')
+                ->exists();
+            $createdAt = $ride->created_at ? Carbon::parse($ride->created_at) : null;
+            $timedOut = $staleOffers->isNotEmpty()
+                || $hasRejectedOffer
+                || ($createdAt !== null && $createdAt->lte($cutoff));
+
+            if ($hasLiveOffer || ! $timedOut) {
+                continue;
+            }
+
+            $timeline = $ride->timeline ?? [];
+            $timeline[] = [
+                'status' => 'cancelled',
+                'timestamp' => $now->toISOString(),
+                'actor' => 'System',
+                'note' => 'No driver accepted the trip request.',
+            ];
+            $ride->timeline = $timeline;
+            $ride->status = 'cancelled';
+            $ride->save();
+            $cancelled[] = $ride->id;
+        }
+
+        return $cancelled;
+    }
+
+    private function publishCancelledStatus(AblyService $ably, string $rideId, Carbon $now): void
+    {
+        if (! $ably->enabled()) {
+            return;
+        }
+        $ride = Ride::find($rideId);
+        $this->publishDrivers($ably, 'dispatch.update', [
+            'rideId' => $rideId,
+            'status' => 'cancelled',
+            'reason' => 'NO_DRIVER_ACCEPTED',
+            'timestamp' => $now->toISOString(),
+        ]);
+        $this->publishDrivers($ably, 'ride.status', [
+            'rideId' => $rideId,
+            'reference' => $ride?->reference,
+            'status' => 'cancelled',
+            'timestamp' => $now->toISOString(),
         ]);
     }
 
@@ -342,15 +436,25 @@ class DispatchController extends Controller
         $driver = $request->attributes->get('driver');
         $now = now();
         $expiredRideIds = [];
+        $cancelledRideIds = [];
 
-        DB::transaction(function () use ($driver, $now, &$expiredRideIds) {
+        DB::transaction(function () use ($driver, $now, &$expiredRideIds, &$cancelledRideIds) {
             $expiredRideIds = $this->expireDriverOffers($driver->id, $now);
+            foreach ($expiredRideIds as $rideId) {
+                $cancelledRideIds = array_merge(
+                    $cancelledRideIds,
+                    self::cancelUnansweredRides(Ride::where('id', $rideId), $now)
+                );
+            }
         });
 
-        if ($expiredRideIds !== []) {
-            DB::afterCommit(function () use ($ably, $driver, $expiredRideIds, $now) {
+        if ($expiredRideIds !== [] || $cancelledRideIds !== []) {
+            DB::afterCommit(function () use ($ably, $driver, $expiredRideIds, $cancelledRideIds, $now) {
                 foreach ($expiredRideIds as $rideId) {
                     $this->notifyUnavailable($ably, (string) $driver->id, (string) $rideId, 'EXPIRED', $now);
+                }
+                foreach (array_unique($cancelledRideIds) as $rideId) {
+                    $this->publishCancelledStatus($ably, (string) $rideId, $now);
                 }
             });
         }
@@ -571,8 +675,9 @@ class DispatchController extends Controller
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
         $now = now();
         $expired = false;
+        $cancelled = false;
 
-        DB::transaction(function () use ($rideId, $driver, $data, $now, &$expired) {
+        DB::transaction(function () use ($rideId, $driver, $data, $now, &$expired, &$cancelled) {
             $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
             $offer = RideDispatchOffer::where('ride_id', $rideId)
                 ->where('driver_id', $driver->id)
@@ -603,10 +708,12 @@ class DispatchController extends Controller
             $meta['reject_reason'] = $data['reason'] ?? null;
             $offer->meta = $meta;
             $offer->save();
+
+            $cancelled = self::cancelUnansweredRides(Ride::where('id', $rideId), $now) !== [];
         });
 
         $expiredRideId = $expired ? $rideId : null;
-        DB::afterCommit(function () use ($ably, $rideId, $driver, $expiredRideId, $now) {
+        DB::afterCommit(function () use ($ably, $rideId, $driver, $expiredRideId, $cancelled, $now) {
             $this->publishDrivers($ably, 'dispatch.update', [
                 'rideId' => $rideId,
                 'driverId' => $driver->id,
@@ -615,6 +722,9 @@ class DispatchController extends Controller
             ]);
             if ($expiredRideId !== null) {
                 $this->notifyUnavailable($ably, (string) $driver->id, $expiredRideId, 'EXPIRED', $now);
+            }
+            if ($cancelled) {
+                $this->publishCancelledStatus($ably, $rideId, $now);
             }
         });
 

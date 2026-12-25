@@ -179,7 +179,8 @@ class RideController extends Controller
 
         $status = $driver ? 'driver_assigned' : 'pending';
         $actorName = $request->user()?->name ?? 'Call Center';
-        $now = now()->toISOString();
+        $clock = now();
+        $now = $clock->toISOString();
         $noteText = isset($data['notes']) && trim($data['notes']) !== '' ? trim($data['notes']) : null;
 
         $timelineEvent = [
@@ -236,8 +237,16 @@ class RideController extends Controller
             'timeline' => [$timelineEvent],
         ];
 
+        $cancelledRideIds = [];
         try {
-            $created = DB::transaction(function () use ($payload, $phone, $driver) {
+            $created = DB::transaction(function () use ($payload, $phone, $driver, $clock, &$cancelledRideIds) {
+                // An unanswered ride whose offers all expired is not an active ride:
+                // expire stale offers and cancel it before checking for conflicts.
+                $cancelledRideIds = DispatchController::cancelUnansweredRides(
+                    Ride::where('passenger_phone', $phone),
+                    $clock
+                );
+
                 // A passenger cannot have two active rides at once. Locking the
                 // matching rows (and the index gap) serializes concurrent bookings
                 // for the same phone number.
@@ -325,6 +334,20 @@ class RideController extends Controller
                 ]);
             } catch (Throwable $e) {
                 report($e);
+            }
+
+            foreach ($cancelledRideIds as $cancelledRideId) {
+                try {
+                    $cancelledRide = Ride::find($cancelledRideId);
+                    $ably->publish($ably->prefix() . ':drivers', 'ride.status', [
+                        'rideId' => $cancelledRide?->id,
+                        'reference' => $cancelledRide?->reference,
+                        'status' => 'cancelled',
+                        'timestamp' => $now,
+                    ]);
+                } catch (Throwable $e) {
+                    report($e);
+                }
             }
         }
 
